@@ -177,7 +177,7 @@ class Store:
             )
             for item in (dict(value._mapping) for value in question_rows)
         ]
-        latest_spec = json.loads(spec_row["spec_json"]) if spec_row else None
+        latest_spec = json.loads(spec_row._mapping["spec_json"]) if spec_row else None
         data = dict(row._mapping)
         return Requirement(
             id=data["id"],
@@ -190,7 +190,7 @@ class Store:
             updated_at=data["updated_at"],
             questions=questions,
             latest_spec=latest_spec,
-            spec_version=spec_row["version"] if spec_row else 0,
+            spec_version=spec_row._mapping["version"] if spec_row else 0,
         )
 
     def update_requirement(
@@ -244,7 +244,7 @@ class Store:
                 text("SELECT MAX(version) AS version FROM specs WHERE requirement_id=:id"),
                 {"id": requirement_id},
             ).fetchone()
-        return (row["version"] or 0) + 1
+        return (row._mapping["version"] or 0) + 1
 
     def save_spec(self, requirement_id: str, spec: dict[str, Any]) -> SpecVersion:
         with self._lock:
@@ -275,11 +275,11 @@ class Store:
             ).fetchall()
         return [
             SpecVersion(
-                id=row["id"],
-                requirement_id=row["requirement_id"],
-                version=row["version"],
-                spec=json.loads(row["spec_json"]),
-                created_at=row["created_at"],
+                id=row._mapping["id"],
+                requirement_id=row._mapping["requirement_id"],
+                version=row._mapping["version"],
+                spec=json.loads(row._mapping["spec_json"]),
+                created_at=row._mapping["created_at"],
             )
             for row in rows
         ]
@@ -299,11 +299,11 @@ class Store:
         if row is None:
             return None
         return SpecVersion(
-            id=row["id"],
-            requirement_id=row["requirement_id"],
-            version=row["version"],
-            spec=json.loads(row["spec_json"]),
-            created_at=row["created_at"],
+            id=row._mapping["id"],
+            requirement_id=row._mapping["requirement_id"],
+            version=row._mapping["version"],
+            spec=json.loads(row._mapping["spec_json"]),
+            created_at=row._mapping["created_at"],
         )
 
     # BYOK -------------------------------------------------------------------
@@ -357,12 +357,12 @@ class Store:
             row = connection.execute(
                 text("SELECT value FROM app_settings WHERE key=:key"), {"key": key}
             ).fetchone()
-        return row["value"] if row else default
+        return row._mapping["value"] if row else default
 
     def get_settings(self) -> dict[str, str]:
         with self._connection() as connection:
             rows = connection.execute(text("SELECT key, value FROM app_settings")).fetchall()
-        return {row["key"]: row["value"] for row in rows}
+        return {row._mapping["key"]: row._mapping["value"] for row in rows}
 
     def set_setting(self, key: str, value: str, now: str | None = None) -> None:
         with self._lock, self._connection() as connection:
