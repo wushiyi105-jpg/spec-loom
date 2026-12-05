@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}{{ requirement.title }} · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact workbench-head">
+  <div>
+    <p class="eyebrow">SPEC WORKBENCH</p>
+    <h1>{{ requirement.title }}</h1>
+    <div class="head-meta">
+      <span class="status-pill {{ requirement.status }}">{{ "可执行" if requirement.status == "ready" else "草稿" }}</span>
+      <span>{{ answered }} / {{ total }} 个问题已答</span>
+      <span>{% if latest %}规格 v{{ latest.version }}{% else %}规格预览，尚未生成{% endif %}</span>
+      <span class="mono">{{ requirement.id }}</span>
+    </div>
+  </div>
+  <div class="workbench-actions">
+    <form method="post" action="/app/requirements/{{ requirement.id }}/generate">
+      <button class="button primary" type="submit">生成新版本</button>
+    </form>
+    <a class="button ghost" href="/app/requirements/{{ requirement.id }}/compare">版本对照</a>
+    <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export.md">导出 Markdown</a>
+  </div>
+</section>
+
+<div class="progress-strip">
+  <div class="progress-label"><span>规格完整度</span><strong>{{ spec.completeness }}%</strong></div>
+  <div class="progress-track"><span style="width: {{ spec.completeness }}%"></span></div>
+  <p>{% if spec.open_questions %}还有 {{ spec.open_questions|length }} 个问题未回答，当前规格保持草稿。{% else %}问题已清空，可以进入开发评审。{% endif %}</p>
+</div>
+
+<div class="workbench-grid">
+  <aside class="panel source-panel">
+    <div class="panel-head">
+      <span class="panel-kicker">01 · SOURCE</span>
+      <h2>原需求</h2>
+    </div>
+    <p class="source-text">{{ requirement.raw_text }}</p>
+    <dl class="meta-list">
+      <div><dt>目标角色</dt><dd>{{ requirement.audience or "未指定" }}</dd></div>
+      <div><dt>已知约束</dt><dd>{{ requirement.constraints or "未指定" }}</dd></div>
+      <div><dt>创建时间</dt><dd class="mono">{{ requirement.created_at[:19] }}</dd></div>
+    </dl>
+    <div class="source-note">
+      <span class="mini-label">规格对照</span>
+      <p>右侧每个章节都带有来源标记：<span class="ref-chip">requirement:1</span> 指原需求第 1 句，<span class="ref-chip">answer:q1</span> 指问题清单里的回答。</p>
+    </div>
+  </aside>
+
+  <section class="panel question-panel" id="questions">
+    <div class="panel-head">
+      <span class="panel-kicker">02 · QUESTIONS</span>
+      <h2>问题清单</h2>
+    </div>
+    <p class="panel-help">先回答会改变接口或验收结果的问题。回答后点“生成新版本”，规格会带上决策记录。</p>
+    <div class="question-list">
+      {% for q in requirement.questions %}
+      <article class="question-card {{ q.status }}">
+        <div class="question-top">
+          <span class="q-id">{{ q.id|upper }}</span>
+          <span class="q-status">{{ "已答" if q.status == "answered" else "待答" }}</span>
+        </div>
+        <h3>{{ q.prompt }}</h3>
+        <p class="q-rationale">{{ q.rationale }}</p>
+        {% if q.status == "answered" %}
+        <div class="answer-box">{{ q.answer }}</div>
+        {% endif %}
+        <form class="answer-form" method="post" action="/app/requirements/{{ requirement.id }}/questions/{{ q.id }}">
+          <textarea name="answer" rows="2" placeholder="写下可执行的答案……" maxlength="2000" required>{{ q.answer }}</textarea>
+          <button class="button small" type="submit">{{ "更新回答" if q.status == "answered" else "保存回答" }}</button>
+        </form>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="panel spec-panel">
+    <div class="panel-head spec-head">
+      <div>
+        <span class="panel-kicker">03 · SPEC</span>
+        <h2>可执行规格</h2>
+      </div>
+      <span class="spec-version">{% if latest %}v{{ latest.version }}{% else %}预览{% endif %}</span>
+    </div>
+
+    <div class="spec-overview">
+      <span class="mini-label">概述</span>
+      <p>{{ spec.overview }}</p>
+      <div class="actor-row">
+        {% for actor in spec.actors %}<span class="actor-chip">{{ actor }}</span>{% endfor %}
+      </div>
+    </div>
+
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>实体</h3><span>entities</span></div>
+      <div class="entity-grid">
+        {% for entity in spec.entities %}
+        <div class="entity-card">
+          <strong>{{ entity.name }}</strong>
+          <code>/api/{{ entity.resource }}</code>
+          <div class="field-chips">{% for field in entity.fields %}<span>{{ field }}</span>{% endfor %}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>接口</h3><span>interfaces</span></div>
+      <div class="endpoint-list">
+        {% for item in spec.interfaces %}
+        <div class="endpoint">
+          <span class="method {{ item.method|lower }}">{{ item.method }}</span>
+          <code>{{ item.path }}</code>
+          <span class="endpoint-purpose">{{ item.purpose }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>验收场景</h3><span>acceptance</span></div>
+      <div class="scenario-list">
+        {% for scenario in spec.scenarios %}
+        <article class="scenario">
+          <div class="scenario-top"><span class="scenario-index">{{ loop.index }}</span><strong>{{ scenario.title }}</strong></div>
+          <p><b>Given</b> {{ scenario.given }}</p>
+          <p><b>When</b> {{ scenario.when }}</p>
+          <p><b>Then</b> {{ scenario.then }}</p>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>约束</h3><span>constraints</span></div>
+      <ul class="plain-list">{% for item in spec.constraints %}<li>{{ item }}</li>{% endfor %}</ul>
+    </div>
+
+    {% if spec.decisions %}
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>问题决策</h3><span>decisions</span></div>
+      <div class="decision-list">
+        {% for item in spec.decisions %}
+        <div class="decision"><span class="ref-chip">{{ item.question_id }}</span><p>{{ item.answer }}</p></div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="spec-section trace-section">
+      <div class="spec-section-head"><h3>规格对照</h3><span>trace links</span></div>
+      <div class="trace-list">
+        {% for source in spec.sources %}
+        <div class="trace-row">
+          <span>{{ source.label }}</span>
+          <span class="trace-refs">{% for ref in source.refs %}<span class="ref-chip">{{ ref }}</span>{% endfor %}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if spec.open_questions %}
+    <div class="open-box">
+      <strong>还没关掉的问题</strong>
+      <ul>{% for item in spec.open_questions %}<li>{{ item }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

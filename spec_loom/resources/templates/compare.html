@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}版本对照 · {{ requirement.title }}{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">VERSION DIFF</p>
+    <h1>版本对照</h1>
+    <p class="lede">{{ requirement.title }} · 结构级差异，不把整段规格重复一遍。</p>
+  </div>
+  <a class="text-link" href="/app/requirements/{{ requirement.id }}">← 回到工作台</a>
+</section>
+
+{% if comparison.current %}
+<div class="compare-bar">
+  <span class="compare-version">v{{ comparison.previous.version if comparison.previous else "—" }}</span>
+  <span class="compare-arrow">→</span>
+  <span class="compare-version current">v{{ comparison.current.version }}</span>
+  <span class="compare-meta">当前状态：{{ "可执行" if comparison.current.spec.status == "ready" else "草稿" }}</span>
+</div>
+
+<div class="diff-table">
+  <div class="diff-head"><span>章节</span><span>之前</span><span>之后</span></div>
+  {% for item in comparison.changes %}
+  <div class="diff-row {{ item.change }}">
+    <span class="diff-section">{{ item.section }}</span>
+    <span class="diff-before">{{ item.before }}</span>
+    <span class="diff-after">{{ item.after }}</span>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="compare-actions">
+  <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export.md">导出当前 Markdown</a>
+  <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export.json">导出当前 JSON</a>
+</div>
+{% else %}
+<div class="empty-state">
+  <h2>还没有可对照的版本</h2>
+  <p>先在工作台生成一版规格，回答更多问题后再生成第二版。</p>
+  <a class="button primary" href="/app/requirements/{{ requirement.id }}">回到工作台</a>
+</div>
+{% endif %}
+{% endblock %}

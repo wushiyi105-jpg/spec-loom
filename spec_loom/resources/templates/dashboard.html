@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}需求队列 · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <p class="eyebrow">REQUIREMENT QUEUE</p>
+    <h1>需求队列</h1>
+    <p class="lede">先看还有哪些空白没回答，再决定这条需求能不能进入开发。</p>
+  </div>
+  <a class="button primary" href="/app/requirements/new">新建需求</a>
+</section>
+
+{% if requirements %}
+<div class="card-grid">
+  {% for item in requirements %}
+  <a class="req-card" href="/app/requirements/{{ item.id }}">
+    <div class="req-card-top">
+      <span class="status-pill {{ item.status }}">{{ "可执行" if item.status == "ready" else "草稿" }}</span>
+      <span class="req-version">v{{ item.spec_version }}</span>
+    </div>
+    <h2>{{ item.title }}</h2>
+    <p class="req-excerpt">{{ item.raw_text[:120] }}{% if item.raw_text|length > 120 %}…{% endif %}</p>
+    <div class="req-card-foot">
+      <span>{{ item.latest_spec.open_count if item.latest_spec else item.questions|length }} 个待答</span>
+      <span>{{ item.latest_spec.question_count if item.latest_spec else item.questions|length }} 个问题</span>
+      <span class="text-link">打开工作台 →</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state">
+  <span class="empty-mark">SL</span>
+  <h2>队列还是空的</h2>
+  <p>把一条真实需求粘进来，Spec Loom 会先列出需要确认的问题，再生成页面、接口、实体和验收场景。</p>
+  <a class="button primary" href="/app/requirements/new">拆第一条需求</a>
+</div>
+{% endif %}
+{% endblock %}

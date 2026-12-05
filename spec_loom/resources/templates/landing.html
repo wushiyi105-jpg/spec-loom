@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Spec Loom · 需求织成可执行规格{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">REQUIREMENT → EXECUTABLE SPEC</p>
+    <h1>把一句需求，织成团队能照着做的规格。</h1>
+    <p class="lede">原需求、待答问题、实体、接口和验收场景放在同一张工作台上。每个结论都能回指到原句或你的回答，不再靠口头补充。</p>
+    <div class="hero-actions">
+      <a class="button primary" href="/app/requirements/new">开始拆一条需求</a>
+      <a class="button ghost" href="/app">查看需求队列</a>
+    </div>
+    <div class="hero-metrics">
+      <div><strong>{{ count }}</strong><span>条需求已入队</span></div>
+      <div><strong>4</strong><span>类验收场景自动起草</span></div>
+      <div><strong>0</strong><span>外部模型调用</span></div>
+    </div>
+  </div>
+  <div class="hero-board" aria-label="规格工作台示意">
+    <div class="board-head">
+      <span class="dot red"></span><span class="dot amber"></span><span class="dot green"></span>
+      <span class="board-title">退款申请 · 规格工作台</span>
+    </div>
+    <div class="board-grid">
+      <div class="board-col">
+        <span class="mini-label">原需求</span>
+        <p>客服创建退款申请，填写订单号、金额和原因；财务审核员批准或驳回。</p>
+      </div>
+      <div class="board-col">
+        <span class="mini-label">待答问题</span>
+        <p class="mini-line"><b>Q1</b> 谁可以创建和修改？</p>
+        <p class="mini-line"><b>Q2</b> 核心对象有哪些必填字段？</p>
+        <p class="mini-line muted">已答 6 / 6</p>
+      </div>
+      <div class="board-col accent">
+        <span class="mini-label">可执行规格</span>
+        <p class="mini-line">POST /api/refunds</p>
+        <p class="mini-line">Given 客服已登录<br>When 提交有效退款申请<br>Then 201 + 唯一 id</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">WHY IT WORKS</p>
+      <h2>不是把需求写长，而是把歧义关掉。</h2>
+    </div>
+    <p class="section-note">每次生成都留下版本，问题回答后可以对比规格发生了什么变化。</p>
+  </div>
+  <div class="feature-grid">
+    <article class="feature">
+      <span class="feature-num">01</span>
+      <h3>原需求不动</h3>
+      <p>保留用户原话、目标读者和约束。规格里的每一段都能回到原句或某条回答。</p>
+    </article>
+    <article class="feature">
+      <span class="feature-num">02</span>
+      <h3>问题清单先暴露空白</h3>
+      <p>权限、字段、状态、错误、审计、性能六类问题先列出来，回答后再进入规格。</p>
+    </article>
+    <article class="feature">
+      <span class="feature-num">03</span>
+      <h3>接口和场景一起交付</h3>
+      <p>实体字段、HTTP 契约和 Given/When/Then 场景同批生成，开发与测试看同一份东西。</p>
+    </article>
+    <article class="feature">
+      <span class="feature-num">04</span>
+      <h3>版本可对照</h3>
+      <p>每次生成都是新版本，结构变化按章节列出，避免“规格改了什么”只能靠翻记录。</p>
+    </article>
+  </div>
+</section>
+
+{% if requirements %}
+<section class="section">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">RECENT</p>
+      <h2>最近的需求</h2>
+    </div>
+    <a class="text-link" href="/app">全部需求 →</a>
+  </div>
+  <div class="recent-list">
+    {% for item in requirements %}
+    <a class="recent-row" href="/app/requirements/{{ item.id }}">
+      <span class="status-pill {{ item.status }}">{{ "可执行" if item.status == "ready" else "草稿" }}</span>
+      <span class="recent-title">{{ item.title }}</span>
+      <span class="recent-meta">{{ item.latest_spec.question_count if item.latest_spec else 0 }} 个问题 · v{{ item.spec_version }}</span>
+      <span class="recent-arrow">→</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,451 @@
+"""Deterministic requirement analysis and specification compilation."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+ACTOR_TERMS = [
+    "客户",
+    "用户",
+    "访客",
+    "管理员",
+    "审核员",
+    "运营",
+    "运营人员",
+    "销售",
+    "财务",
+    "客服",
+    "开发",
+    "测试",
+    "项目经理",
+    "系统",
+]
+
+ENTITY_SUFFIXES = (
+    "工作台",
+    "退款申请",
+    "退款",
+    "订单",
+    "申请",
+    "需求",
+    "规格",
+    "项目",
+    "任务",
+    "版本",
+    "记录",
+    "报告",
+    "配置",
+    "标签",
+    "评论",
+    "附件",
+    "用户",
+    "客户",
+    "审批",
+    "发票",
+    "预算",
+    "合同",
+    "工单",
+    "商品",
+    "库存",
+)
+
+RESOURCE_MAP = {
+    "用户": "users",
+    "客户": "customers",
+    "订单": "orders",
+    "退款": "refunds",
+    "申请": "applications",
+    "需求": "requirements",
+    "规格": "specs",
+    "项目": "projects",
+    "任务": "tasks",
+    "报告": "reports",
+    "工单": "tickets",
+    "商品": "products",
+    "库存": "inventory",
+    "合同": "contracts",
+    "发票": "invoices",
+    "配置": "settings",
+    "标签": "tags",
+    "评论": "comments",
+    "附件": "attachments",
+}
+
+BASE_FIELDS = ["id", "name", "status", "created_at"]
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split requirement text into stable, non-empty sentences."""
+    parts = re.split(r"[。！？!?；;\n]+", text or "")
+    return [part.strip(" \t\r，,") for part in parts if part.strip(" \t\r，,")]
+
+
+def extract_actors(text: str, audience: str = "") -> list[str]:
+    found: list[str] = []
+    for value in re.split(r"[,，、/;；\s]+", audience or ""):
+        value = value.strip()
+        if value and value not in found:
+            found.append(value)
+    for term in ACTOR_TERMS:
+        if term in (text or "") and term not in found:
+            found.append(term)
+    return found or ["用户"]
+
+
+def extract_entities(title: str, raw_text: str) -> list[str]:
+    pattern = re.compile(
+        r"([\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9]{0,9}(?:" + "|".join(ENTITY_SUFFIXES) + "))"
+    )
+    found: list[str] = []
+    for source in (title or "", raw_text or ""):
+        for match in pattern.findall(source):
+            name = _clean_entity(match.strip())
+            if name and name not in found and name not in {"系统", "功能", "页面", "工作台", "申请", "记录"}:
+                found.append(name)
+    if found:
+        return found[:6]
+    fallback = (title or "核心对象").strip()
+    return [fallback]
+
+
+def _clean_entity(name: str) -> str:
+    for prefix in ("客服", "用户", "客户", "管理员", "财务审核员", "运营人员"):
+        rest = name[len(prefix) :]
+        if name.startswith(prefix) and rest and any(suffix in rest for suffix in ENTITY_SUFFIXES):
+            name = rest
+            break
+    for prefix in ("需要", "想要", "可以", "能够", "提交", "创建", "查看", "编辑", "管理", "填写", "处理", "一个", "新的", "在"):
+        while name.startswith(prefix) and len(name) > len(prefix):
+            name = name[len(prefix) :]
+    return name.strip("，,。 ")
+
+
+def resource_name(entity: str) -> str:
+    for key in sorted(RESOURCE_MAP, key=len, reverse=True):
+        if key in entity:
+            return RESOURCE_MAP[key]
+    return "objects"
+
+
+def infer_fields(entity: str, raw_text: str) -> list[str]:
+    fields = list(BASE_FIELDS)
+    if any(word in entity for word in ("退款", "订单", "发票", "预算")):
+        fields[1:1] = ["amount", "currency"]
+    if any(word in entity for word in ("客户", "用户")):
+        fields.insert(1, "email")
+    if "审批" in entity or "审批" in raw_text:
+        fields.extend(["reviewer", "review_note"])
+    if "附件" in raw_text:
+        fields.append("attachments")
+    if "截止" in raw_text or "日期" in raw_text:
+        fields.append("due_at")
+    if "状态" in raw_text and "status" not in fields:
+        fields.append("status")
+    return list(dict.fromkeys(fields))
+
+
+def question_defs(raw_text: str, audience: str, constraints: str) -> list[tuple[str, str, str]]:
+    text = " ".join([raw_text, audience, constraints])
+    defs = [
+        ("q1", "谁可以创建、查看和修改这个功能？", "权限边界决定接口鉴权和验收场景。"),
+        ("q2", "核心对象需要哪些必填字段和唯一标识？", "字段清单决定实体和请求校验。"),
+        ("q3", "主流程在成功、空数据和重复提交时分别返回什么？", "状态码与返回体是接口验收的可执行部分。"),
+        ("q4", "哪些错误必须阻止提交，提示文案是什么？", "错误路径需要独立的验收场景。"),
+        ("q5", "是否需要审计记录、导出或通知？", "审计与导出会改变实体、接口和保留策略。"),
+        ("q6", "响应时间、数据量或可用性有什么限制？", "非功能约束需要写进验收门槛。"),
+    ]
+    if "通知" in text or "消息" in text:
+        defs.append(("q7", "通知由谁触发、发给谁、失败后如何重试？", "通知链路需要明确的触发者和失败策略。"))
+    if "导出" in text:
+        defs.append(("q8", "导出包含哪些字段、什么格式、权限如何控制？", "导出范围和权限会影响接口设计。"))
+    return defs
+
+
+def build_questions(requirement_id: str, raw_text: str, audience: str, constraints: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": question_id,
+            "requirement_id": requirement_id,
+            "prompt": prompt,
+            "rationale": rationale,
+            "status": "open",
+            "answer": "",
+            "position": index,
+        }
+        for index, (question_id, prompt, rationale) in enumerate(question_defs(raw_text, audience, constraints), start=1)
+    ]
+
+
+def _answer_map(questions: list[dict[str, Any]]) -> dict[str, str]:
+    return {
+        item["id"]: item.get("answer", "").strip()
+        for item in questions
+        if item.get("status") == "answered" and item.get("answer", "").strip()
+    }
+
+
+def _refs(section: str, sentence_count: int, answers: dict[str, str], question_ids: list[str]) -> list[str]:
+    refs = [f"requirement:{index}" for index in range(1, min(sentence_count, 3) + 1)]
+    refs.extend(f"answer:{question_id}" for question_id in question_ids if question_id in answers)
+    return refs
+
+
+def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compile a requirement and its answers into a versioned specification."""
+    raw_text = requirement.get("raw_text", "")
+    title = requirement.get("title", "未命名需求").strip()
+    audience = requirement.get("audience", "").strip()
+    constraints = requirement.get("constraints", "").strip()
+    sentences = split_sentences(raw_text)
+    answers = _answer_map(questions)
+    open_questions = [item for item in questions if item.get("status") != "answered"]
+
+    actors = extract_actors(raw_text, audience)
+    entities = extract_entities(title, raw_text)
+    entity_models = [{"name": name, "resource": resource_name(name), "fields": infer_fields(name, raw_text)} for name in entities]
+
+    interfaces: list[dict[str, str]] = []
+    seen_resources: set[str] = set()
+    for entity in entity_models:
+        resource = entity["resource"]
+        if resource in seen_resources:
+            continue
+        seen_resources.add(resource)
+        interfaces.extend(
+            [
+                {
+                    "method": "GET",
+                    "path": f"/api/{resource}",
+                    "purpose": f"分页列出{entity['name']}，支持状态和关键词过滤。",
+                },
+                {
+                    "method": "POST",
+                    "path": f"/api/{resource}",
+                    "purpose": f"创建{entity['name']}，校验必填字段并返回唯一 id。",
+                },
+                {
+                    "method": "GET",
+                    "path": f"/api/{resource}/{{id}}",
+                    "purpose": f"读取单个{entity['name']}及其当前状态。",
+                },
+                {
+                    "method": "PATCH",
+                    "path": f"/api/{resource}/{{id}}",
+                    "purpose": f"更新{entity['name']}的可变字段，拒绝非法状态迁移。",
+                },
+            ]
+        )
+
+    primary_actor = actors[0] if actors else "用户"
+    primary_entity = entities[0] if entities else "记录"
+    scenarios = [
+        {
+            "name": "happy_path",
+            "title": f"成功创建{primary_entity}",
+            "given": f"{primary_actor}已登录并打开“{title}”工作台",
+            "when": f"提交包含必填字段的有效{primary_entity}",
+            "then": "返回 201，记录获得唯一 id，初始状态为 pending，并出现在列表中",
+        },
+        {
+            "name": "missing_required",
+            "title": "必填字段缺失",
+            "given": f"{primary_actor}已打开创建表单",
+            "when": "提交缺少必填字段的请求",
+            "then": "返回 422，指出具体字段，不创建记录，表单保留已填内容",
+        },
+        {
+            "name": "duplicate_request",
+            "title": "重复提交",
+            "given": f"同一{primary_actor}已经提交过相同业务键的{primary_entity}",
+            "when": "再次提交同一业务键",
+            "then": "返回 409，返回已有记录 id，不产生重复数据",
+        },
+        {
+            "name": "forbidden",
+            "title": "无权限操作",
+            "given": f"{primary_actor}没有目标操作的权限",
+            "when": "调用创建或修改接口",
+            "then": "返回 403，不泄露记录内容，并记录一次拒绝审计",
+        },
+    ]
+
+    overview_parts = sentences[:2] or [title]
+    overview = " ".join(overview_parts)
+    if audience and audience not in overview:
+        overview = f"面向{audience}。{overview}"
+    overview = overview[:260]
+
+    ready = not open_questions
+    completeness = 20
+    if len(raw_text) >= 40:
+        completeness += 10
+    if actors:
+        completeness += 10
+    if entities:
+        completeness += 10
+    if questions:
+        completeness += round(45 * len(answers) / len(questions))
+    if ready:
+        completeness = 100
+    completeness = min(100, completeness)
+
+    decisions = [
+        {
+            "question_id": item["id"],
+            "question": item["prompt"],
+            "answer": item["answer"].strip(),
+        }
+        for item in questions
+        if item.get("status") == "answered" and item.get("answer", "").strip()
+    ]
+    open_prompts = [item["prompt"] for item in open_questions]
+
+    qids = [item["id"] for item in questions]
+    sources = [
+        {
+            "section": "overview",
+            "label": "原需求",
+            "refs": _refs("overview", len(sentences), answers, ["q1"]),
+        },
+        {
+            "section": "actors",
+            "label": "角色与权限",
+            "refs": _refs("actors", len(sentences), answers, ["q1"]),
+        },
+        {
+            "section": "entities",
+            "label": "数据实体",
+            "refs": _refs("entities", len(sentences), answers, ["q2"]),
+        },
+        {
+            "section": "interfaces",
+            "label": "接口契约",
+            "refs": _refs("interfaces", len(sentences), answers, ["q2", "q3"]),
+        },
+        {
+            "section": "scenarios",
+            "label": "验收场景",
+            "refs": _refs("scenarios", len(sentences), answers, ["q3", "q4"]),
+        },
+        {
+            "section": "constraints",
+            "label": "非功能约束",
+            "refs": _refs("constraints", len(sentences), answers, ["q6"]),
+        },
+    ]
+
+    return {
+        "title": title,
+        "status": "ready" if ready else "draft",
+        "overview": overview,
+        "actors": actors,
+        "entities": entity_models,
+        "interfaces": interfaces,
+        "scenarios": scenarios,
+        "constraints": [part.strip() for part in re.split(r"[；;\n]", constraints) if part.strip()]
+        or ["未指定额外约束；默认按 95% 请求在 500ms 内返回设计。"],
+        "decisions": decisions,
+        "open_questions": open_prompts,
+        "sources": sources,
+        "completeness": completeness,
+        "question_count": len(qids),
+        "answered_count": len(answers),
+        "generated_from": {
+            "requirement_id": requirement.get("id", ""),
+            "requirement_updated_at": requirement.get("updated_at", ""),
+            "answer_ids": sorted(answers),
+        },
+    }
+
+
+def diff_specs(previous: dict[str, Any] | None, current: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a readable structural diff between two specification versions."""
+    if not previous:
+        return [{"section": "spec", "change": "created", "before": None, "after": "首版规格"}]
+    labels = [
+        ("overview", "概述"),
+        ("actors", "角色"),
+        ("entities", "实体"),
+        ("interfaces", "接口"),
+        ("scenarios", "验收场景"),
+        ("constraints", "约束"),
+        ("decisions", "问题决策"),
+        ("status", "状态"),
+    ]
+    changes: list[dict[str, Any]] = []
+    for key, label in labels:
+        before = previous.get(key)
+        after = current.get(key)
+        if json.dumps(before, ensure_ascii=False, sort_keys=True) != json.dumps(after, ensure_ascii=False, sort_keys=True):
+            changes.append(
+                {
+                    "section": label,
+                    "change": "changed",
+                    "before": _summarize(before),
+                    "after": _summarize(after),
+                }
+            )
+    if not changes:
+        changes.append({"section": "spec", "change": "unchanged", "before": "无结构变化", "after": "无结构变化"})
+    return changes
+
+
+def _summarize(value: Any) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, list):
+        return f"{len(value)} 项"
+    if isinstance(value, dict):
+        return f"{len(value)} 个字段"
+    return str(value)[:120]
+
+
+def format_markdown(requirement: dict[str, Any], spec: dict[str, Any]) -> str:
+    lines = [
+        f"# {spec.get('title', requirement.get('title', '需求规格'))}",
+        "",
+        f"- 状态：`{spec.get('status')}`",
+        f"- 完整度：{spec.get('completeness', 0)}%",
+        f"- 原始需求：{requirement.get('raw_text', '')}",
+        "",
+        "## 概述",
+        "",
+        str(spec.get("overview", "")),
+        "",
+        "## 角色",
+        "",
+    ]
+    lines.extend(f"- {actor}" for actor in spec.get("actors", []))
+    lines.extend(["", "## 实体", "", "| 实体 | 资源 | 字段 |", "| --- | --- | --- |"])
+    for entity in spec.get("entities", []):
+        lines.append(f"| {entity['name']} | `{entity['resource']}` | {', '.join(entity['fields'])} |")
+    lines.extend(["", "## 接口", "", "| 方法 | 路径 | 用途 |", "| --- | --- | --- |"])
+    for interface in spec.get("interfaces", []):
+        lines.append(f"| {interface['method']} | `{interface['path']}` | {interface['purpose']} |")
+    lines.extend(["", "## 验收场景", ""])
+    for index, scenario in enumerate(spec.get("scenarios", []), start=1):
+        lines.extend(
+            [
+                f"### {index}. {scenario['title']}",
+                "",
+                f"- Given {scenario['given']}",
+                f"- When {scenario['when']}",
+                f"- Then {scenario['then']}",
+                "",
+            ]
+        )
+    lines.extend(["## 问题决策", ""])
+    if spec.get("decisions"):
+        for item in spec["decisions"]:
+            lines.append(f"- **{item['question']}** {item['answer']}")
+    else:
+        lines.append("- 尚未回答任何问题，规格保持草稿状态。")
+    if spec.get("open_questions"):
+        lines.extend(["", "## 待回答问题", ""])
+        lines.extend(f"- {question}" for question in spec["open_questions"])
+    lines.extend(["", "## 规格对照", ""])
+    for source in spec.get("sources", []):
+        lines.append(f"- {source['label']}：{', '.join(source['refs']) or '原需求'}")
+    return "\n".join(lines).strip() + "\n"

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Spec Loom{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark">SL</span>
+      <span>
+        <strong>Spec Loom</strong>
+        <small>需求织成可执行规格</small>
+      </span>
+    </a>
+    <nav class="nav">
+      <a href="/app">需求队列</a>
+      <a href="/app/requirements/new" class="nav-cta">新建需求</a>
+      <span class="version">v{{ version }}</span>
+    </nav>
+  </header>
+  <main class="shell">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer">
+    <span>Spec Loom · 原需求、问题清单与规格对照</span>
+    <span>确定性编译 · 不调用外部模型</span>
+  </footer>
+</body>
+</html>

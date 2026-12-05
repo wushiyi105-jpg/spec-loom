@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}新建需求 · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">NEW REQUIREMENT</p>
+    <h1>把原话放进来</h1>
+    <p class="lede">不用先写完整 PRD。保留原始说法，Spec Loom 会先列出需要确认的问题。</p>
+  </div>
+  <a class="text-link" href="/app">← 返回队列</a>
+</section>
+
+{% if error %}
+<div class="alert" role="alert">{{ error }}</div>
+{% endif %}
+
+<form class="form-card" method="post" action="/app/requirements">
+  <label class="field">
+    <span>需求标题</span>
+    <input name="title" value="{{ form.title or '' }}" placeholder="例如：客户退款申请工作台" maxlength="120" required>
+  </label>
+  <label class="field">
+    <span>原始需求</span>
+    <textarea name="raw_text" rows="8" placeholder="把业务方原话、使用场景、已知规则粘进来……" maxlength="8000" required>{{ form.raw_text or '' }}</textarea>
+    <small>至少 10 个字。保留原话比提前润色更有用。</small>
+  </label>
+  <div class="form-row">
+    <label class="field">
+      <span>目标角色（可选）</span>
+      <input name="audience" value="{{ form.audience or '' }}" placeholder="例如：客服、财务审核员">
+    </label>
+    <label class="field">
+      <span>已知约束（可选）</span>
+      <input name="constraints" value="{{ form.constraints or '' }}" placeholder="例如：金额不能超过订单金额">
+    </label>
+  </div>
+  <div class="form-actions">
+    <button class="button primary" type="submit">创建并生成问题清单</button>
+    <a class="button ghost" href="/app">取消</a>
+  </div>
+</form>
+{% endblock %}

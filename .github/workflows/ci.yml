@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: ["codex/initial-build", "main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  source-map:
+    name: source-map (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: uv sync --extra dev --python ${{ matrix.python-version }}
+      - name: Lint
+        run: uv run ruff check .
+      - name: Test
+        run: uv run pytest -q --junitxml=junit-${{ matrix.python-version }}.xml
+      - name: Upload JUnit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ matrix.python-version }}
+          path: junit-${{ matrix.python-version }}.xml
+          if-no-files-found: warn
+
+  wheel-outside-source:
+    name: wheel outside source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: uv build
+      - name: Install outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+      - name: Initialize sample and start server outside source
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/spec-loom" init --data-dir "$RUNNER_TEMP/spec-data"
+          "$RUNNER_TEMP/venv/bin/spec-loom" sample --data-dir "$RUNNER_TEMP/spec-data"
+          "$RUNNER_TEMP/venv/bin/spec-loom" serve --data-dir "$RUNNER_TEMP/spec-data" --port 8791 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8791/health; then break; fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:8791/health
+          kill "$SERVER_PID"
+
+  ui-evidence:
+    name: ui-evidence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --extra dev
+      - name: Install Chromium
+        run: uv run playwright install --with-deps chromium
+      - name: Capture screenshots
+        run: uv run python scripts/ui_evidence.py
+      - name: Upload UI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-evidence
+          path: artifacts/ui
+          if-no-files-found: warn
