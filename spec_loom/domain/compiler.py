@@ -136,6 +136,20 @@ def resource_name(entity: str) -> str:
     return "objects"
 
 
+FIELD_LABELS = {
+    "order_no": "订单号",
+    "amount": "退款金额",
+    "reason": "原因",
+    "review_note": "审核意见",
+    "currency": "币种",
+    "name": "名称",
+}
+
+
+def field_label(field: str) -> str:
+    return FIELD_LABELS.get(field, field)
+
+
 def infer_fields(entity: str, raw_text: str) -> list[str]:
     fields = list(BASE_FIELDS)
     if any(word in entity for word in ("退款", "订单", "发票", "预算")):
@@ -327,8 +341,10 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
         if unique:
             unique_parts.append(f"409 业务键重复（{', '.join(unique)}）")
         for item in entity.get("conditional_unique", []):
+            labels = "/".join(field_label(field) for field in item.get("fields", []))
+            ids = "/".join(item.get("fields", []))
             unique_parts.append(
-                f"{'/'.join(item.get('fields', []))}在{item.get('when')}中唯一，重复返回 409"
+                f"{labels}在{item.get('when')}中唯一，重复返回 409（{ids}）"
             )
         unique_text = "；".join(unique_parts)
         condition_suffix = f"；{entity_condition_text}" if entity_condition_text else ""
@@ -385,7 +401,9 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
     if contract.get("unique"):
         unique_parts.append(f"409 业务键重复（{', '.join(contract['unique'])}）")
     for item in conditional_unique:
-        unique_parts.append(f"{'/'.join(item.get('fields', []))}在{item.get('when')}中唯一，重复返回 409")
+        labels = "/".join(field_label(field) for field in item.get("fields", []))
+        ids = "/".join(item.get("fields", []))
+        unique_parts.append(f"{labels}在{item.get('when')}中唯一，重复返回 409（{ids}）")
     unique_text = "；".join(unique_parts)
     condition_suffix = f"；{condition_text}" if condition_text else ""
     duplicate_then = (
