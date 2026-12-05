@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
 import httpx
 from playwright.sync_api import sync_playwright
@@ -60,27 +62,7 @@ class ModelHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
-def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
-    temp = tempfile.TemporaryDirectory(prefix="spec-loom-ui-")
-    root = Path(temp.name)
-    store = Store(root / "spec_loom.db")
-    store.init()
-    service = SpecService(store)
-    requirement = service.sample()
-    service.save_profile("罗总", "产品负责人", "shiyi", "18384198104")
-    service.save_defaults("markdown")
-    secrets = SecretBox(root / "secret.key")
-    store.save_ai_config(
-        base_url=f"http://127.0.0.1:{MODEL_PORT}/v1",
-        model="synthetic-ui",
-        key_ciphertext=secrets.encrypt(KEY),
-        key_last4=KEY[-4:],
-        version=1,
-        now="2026-12-05T13:30:00+08:00",
-    )
-
-    baseline = compile_spec(requirement.to_dict(), [item.to_dict() for item in requirement.questions])
+def scripted_responses(baseline: dict) -> list[str]:
     draft = {
         "judgment": {
             "findings": [
@@ -112,22 +94,46 @@ def main() -> None:
         "next_action": "生成可编辑规格草稿，等待用户确认保存",
         "needs_review": False,
     }
-    RESPONSES.extend(
-        [
-            json.dumps(
-                {
-                    "judgment": {"findings": []},
-                    "explanation": [],
-                    "draft": {},
-                    "tool_request": {"name": "read_answers", "arguments": {}},
-                    "next_action": "读取已回答问题",
-                    "needs_review": False,
-                },
-                ensure_ascii=False,
-            ),
-            json.dumps(draft, ensure_ascii=False),
-        ]
+    return [
+        json.dumps(
+            {
+                "judgment": {"findings": []},
+                "explanation": [],
+                "draft": {},
+                "tool_request": {"name": "read_answers", "arguments": {}},
+                "next_action": "读取已回答问题",
+                "needs_review": False,
+            },
+            ensure_ascii=False,
+        ),
+        json.dumps(draft, ensure_ascii=False),
+    ]
+
+
+def file_digest(path: Path) -> dict[str, Any]:
+    data = path.read_bytes()
+    return {"name": path.name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    temp = tempfile.TemporaryDirectory(prefix="spec-loom-ui-")
+    root = Path(temp.name)
+    store = Store(root / "spec_loom.db")
+    store.init()
+    service = SpecService(store)
+    service.save_profile("罗总", "产品负责人", "shiyi", "18384198104")
+    service.save_defaults("markdown")
+    secrets = SecretBox(root / "secret.key")
+    store.save_ai_config(
+        base_url=f"http://127.0.0.1:{MODEL_PORT}/v1",
+        model="synthetic-ui",
+        key_ciphertext=secrets.encrypt(KEY),
+        key_last4=KEY[-4:],
+        version=1,
+        now="2026-12-05T13:30:00+08:00",
     )
+
     model_server = HTTPServer(("127.0.0.1", MODEL_PORT), ModelHandler)
     model_thread = threading.Thread(target=model_server.serve_forever, daemon=True)
     model_thread.start()
@@ -148,59 +154,117 @@ def main() -> None:
 
     records: list[dict] = []
 
-    def shot(page, name: str, path: str, width: int = 1280) -> None:
+    def snap(page, name: str, width: int = 1280) -> None:
         page.set_viewport_size({"width": width, "height": 900})
-        page.goto(f"{base}{path}", wait_until="networkidle")
+        page.wait_for_load_state("networkidle")
         page.screenshot(path=str(OUT / f"{name}.png"), full_page=True)
         records.append(
             {
                 "name": name,
-                "path": path,
+                "path": page.url.replace(base, ""),
                 "width": width,
                 "title": page.title(),
                 "bytes": (OUT / f"{name}.png").stat().st_size,
             }
         )
 
+    def shot(page, name: str, path: str, width: int = 1280) -> None:
+        page.goto(f"{base}{path}", wait_until="networkidle")
+        snap(page, name, width)
+
+    answers = [
+        "客服可以创建并查看自己的申请；财务审核员可以查看全部申请并批准或驳回；其他角色无权访问。",
+        "必填字段为订单号、退款金额、退款原因；申请 id 由系统生成，订单号在未关闭申请中唯一。",
+        "成功返回 201 和申请 id；空列表返回 200 和空数组；重复提交返回 409 和已有申请 id。",
+        "金额缺失或超过订单金额返回 422；驳回未填审核意见返回 422；无权限返回 403。",
+        "审批动作写入审计记录；列表支持导出 CSV；审批结果通知客服。",
+        "列表首屏 500ms 内返回，单页最多 50 条，审批接口可用性目标 99.9%。",
+    ]
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 900}, device_scale_factor=1)
         shot(page, "01-landing-1280", "/")
         shot(page, "02-queue-1280", "/app")
         shot(page, "03-assistant-empty-1280", "/app/assistant")
-        shot(page, "04-workbench-1280", f"/app/requirements/{requirement.id}")
-        shot(page, "05-assistant-form-1280", f"/app/requirements/{requirement.id}/assistant")
+
+        page.goto(f"{base}/app/requirements/new", wait_until="networkidle")
+        page.fill("input[name=title]", "客户退款申请工作台")
+        page.fill(
+            "textarea[name=raw_text]",
+            "客服需要在一个工作台里创建客户退款申请，填写客户、订单号、退款金额和原因。"
+            "财务审核员可以查看全部申请并批准或驳回，客服只能查看自己创建的申请。"
+            "提交成功后状态为待审核；驳回必须填写审核意见。列表支持按状态筛选。",
+        )
+        page.fill("input[name=audience]", "客服,财务审核员")
+        page.fill("input[name=constraints]", "退款金额不能超过订单金额；审批操作需要保留审计记录；列表首屏在 500ms 内返回。")
+        snap(page, "04-new-requirement-1280")
+        page.click("button:has-text('创建并生成问题清单')")
+        page.wait_for_url("**/app/requirements/req_*", wait_until="networkidle")
+        requirement_id = page.url.rstrip("/").rsplit("/", 1)[-1]
+
+        for index, answer in enumerate(answers):
+            card = page.locator(".question-card").nth(index)
+            card.locator("textarea[name=answer]").fill(answer)
+            card.locator("button[type=submit]").click()
+            page.wait_for_load_state("networkidle")
+        page.click("button:has-text('规则生成新版本')")
+        page.wait_for_load_state("networkidle")
+        page.reload(wait_until="networkidle")
+
+        requirement = service.get_requirement(requirement_id)
+        if requirement is None:
+            raise RuntimeError("浏览器创建的需求不存在")
+        baseline = compile_spec(requirement.to_dict(), [item.to_dict() for item in requirement.questions])
+        if baseline["status"] != "ready" or baseline["completeness"] != 100:
+            raise RuntimeError(f"浏览器回答后的规格未就绪: {baseline['status']} {baseline['completeness']}")
+        RESPONSES.extend(scripted_responses(baseline))
+
+        shot(page, "05-workbench-1280", f"/app/requirements/{requirement.id}")
+        shot(page, "06-assistant-form-1280", f"/app/requirements/{requirement.id}/assistant")
 
         page.goto(f"{base}/app/requirements/{requirement.id}/assistant", wait_until="networkidle")
         page.fill("textarea[name=goal]", "核对退款字段是否进入契约，并解释验收场景")
         page.click("button:has-text('预览发送范围')")
         page.wait_for_url("**/app/assistant/ait_*", wait_until="networkidle")
         task_url = page.url
-        page.screenshot(path=str(OUT / "06-assistant-confirm-1280.png"), full_page=True)
-        records.append({"name": "06-assistant-confirm-1280", "path": task_url.replace(base, ""), "width": 1280, "title": page.title(), "bytes": (OUT / "06-assistant-confirm-1280.png").stat().st_size})
+        snap(page, "07-assistant-confirm-1280")
 
         page.click("button:has-text('确认并运行')")
         page.wait_for_load_state("networkidle")
-        page.screenshot(path=str(OUT / "07-assistant-result-1280.png"), full_page=True)
-        records.append({"name": "07-assistant-result-1280", "path": page.url.replace(base, ""), "width": 1280, "title": page.title(), "bytes": (OUT / "07-assistant-result-1280.png").stat().st_size})
+        snap(page, "08-assistant-result-1280")
 
+        page.fill("textarea[name=overview]", f"{baseline['overview']}（浏览器确认版本）")
         page.click("button:has-text('保存为新版本')")
         page.wait_for_load_state("networkidle")
-        page.screenshot(path=str(OUT / "08-assistant-saved-1280.png"), full_page=True)
-        records.append({"name": "08-assistant-saved-1280", "path": page.url.replace(base, ""), "width": 1280, "title": page.title(), "bytes": (OUT / "08-assistant-saved-1280.png").stat().st_size})
+        page.reload(wait_until="networkidle")
+        snap(page, "09-assistant-saved-1280")
 
-        shot(page, "09-compare-1280", f"/app/requirements/{requirement.id}/compare")
-        shot(page, "10-settings-1280", "/app/settings")
-        shot(page, "11-profile-1280", "/app/profile")
-        shot(page, "12-ai-settings-1280", "/app/settings/ai")
-        shot(page, "13-help-1280", "/help")
-        shot(page, "14-workbench-768", f"/app/requirements/{requirement.id}", 768)
-        shot(page, "15-workbench-390", f"/app/requirements/{requirement.id}", 390)
-        shot(page, "16-task-390", task_url.replace(base, ""), 390)
-        shot(page, "17-not-found-1280", "/app/requirements/req_missing")
+        page.goto(f"{base}/app/requirements/{requirement.id}", wait_until="networkidle")
+        with page.expect_download() as markdown_info:
+            page.click("a:has-text('按默认格式导出')")
+        markdown_path = OUT / "final-spec.md"
+        markdown_info.value.save_as(markdown_path)
+
+        shot(page, "10-compare-1280", f"/app/requirements/{requirement.id}/compare")
+        with page.expect_download() as json_info:
+            page.click("a:has-text('导出当前 JSON')")
+        json_path = OUT / "final-spec.json"
+        json_info.value.save_as(json_path)
+
+        shot(page, "11-settings-1280", "/app/settings")
+        shot(page, "12-profile-1280", "/app/profile")
+        shot(page, "13-ai-settings-1280", "/app/settings/ai")
+        shot(page, "14-help-1280", "/help")
+        shot(page, "15-workbench-768", f"/app/requirements/{requirement.id}", 768)
+        shot(page, "16-workbench-390", f"/app/requirements/{requirement.id}", 390)
+        shot(page, "17-task-390", task_url.replace(base, ""), 390)
+        shot(page, "18-not-found-1280", "/app/requirements/req_missing")
 
         browser.close()
 
+    downloads = [file_digest(markdown_path), file_digest(json_path)]
+    if not all(item["bytes"] > 0 for item in downloads):
+        raise RuntimeError("导出文件为空")
     summary = {
         "product": "spec-loom",
         "version": "0.2.0",
@@ -210,6 +274,17 @@ def main() -> None:
         "model_requests": len(BODIES),
         "redirect_target_hits": 0,
         "api_key_visible": False,
+        "flow": [
+            "浏览器新建需求并生成问题",
+            "逐题保存六个回答",
+            "规则生成可执行规格",
+            "AI 预览发送范围并确认",
+            "合成 OpenAI-compatible 适配器请求工具回读后再生成",
+            "编辑概述并保存不可变新版本",
+            "刷新后对照版本",
+            "浏览器下载 Markdown 与 JSON",
+        ],
+        "downloads": downloads,
         "screenshots": records,
         "note": "All screenshots come from a real Chromium session against the running app; the model is a local synthetic OpenAI-compatible HTTP server.",
     }
@@ -223,11 +298,12 @@ def main() -> None:
                 f"- 需求 ID：{requirement.id}",
                 f"- 截图数量：{len(records)}",
                 f"- 模型请求：{len(BODIES)}（本地合成 OpenAI-compatible HTTP）",
+                f"- 导出：{downloads[0]['name']} {downloads[0]['bytes']}B / {downloads[1]['name']} {downloads[1]['bytes']}B",
                 f"- 视口：{', '.join(str(item['width']) for item in records)}",
                 "",
-                "覆盖：空任务列表、三栏工作台、AI 发送范围确认、工具规划后的结果、确认保存、版本对照、设置/个人/帮助、404、390 移动端。",
+                "覆盖：浏览器新建需求、逐题回答、规则生成、AI 发送范围确认、工具规划后的结果、编辑并保存、刷新、版本对照、浏览器下载 Markdown/JSON、设置/个人/帮助、404、390 移动端。",
                 "",
-                "截图由真实 Chromium 访问运行中的 FastAPI 应用生成；Key 只显示掩码，未进入截图。",
+                "截图与下载由真实 Chromium 访问运行中的 FastAPI 应用生成；Key 只显示掩码，未进入截图。",
             ]
         )
         + "\n",
