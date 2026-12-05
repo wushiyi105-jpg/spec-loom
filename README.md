@@ -6,7 +6,7 @@ Spec Loom turns a rough product requirement into a reviewable, executable specif
 
 - A requirement record with the original text and constraints.
 - A question list that exposes missing actors, data fields, error states, permissions, and non-functional limits.
-- A versioned specification with overview, actors, entities, HTTP interfaces, acceptance scenarios, and trace links.
+- A versioned specification with overview, actors, entities, required fields, HTTP interfaces with request/response contracts, acceptance scenarios, and trace links.
 - A comparison between two specification versions.
 - Markdown and JSON exports.
 
