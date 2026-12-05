@@ -140,11 +140,13 @@ def validate_source_refs(
         if not isinstance(entity, dict):
             continue
         entity_name = str(entity.get("name") or "未命名实体")
+        entity_fields = entity.get("fields") if isinstance(entity.get("fields"), list) else []
         field_sources = entity.get("field_sources")
         if not isinstance(field_sources, dict):
             _add(problems, f"实体 {entity_name} 缺少字段来源映射")
             field_sources = {}
-        entity_fields = entity.get("fields") if isinstance(entity.get("fields"), list) else []
+        elif not field_sources and entity_fields:
+            _add(problems, f"实体 {entity_name} 缺少字段来源映射")
         for field in entity_fields:
             if field not in field_sources:
                 _add(problems, f"字段 {field} 缺少来源引用")
