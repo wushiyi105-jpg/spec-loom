@@ -741,7 +741,7 @@ def test_two_confirmers_only_run_once(tmp_path, store):
         barrier.wait()
         try:
             assistant.confirm(task_id)
-        except Conflict as exc:
+        except (Conflict, ValidationError) as exc:
             errors.append(exc)
 
     threads = [
