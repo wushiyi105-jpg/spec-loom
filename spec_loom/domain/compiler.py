@@ -24,16 +24,13 @@ ACTOR_TERMS = [
     "系统",
 ]
 
-ENTITY_SUFFIXES = (
-    "工作台",
+ENTITY_TERMS = [
     "退款申请",
-    "退款",
-    "订单",
-    "申请",
-    "需求",
-    "规格",
+    "工作台",
     "项目",
     "任务",
+    "需求",
+    "规格",
     "版本",
     "记录",
     "报告",
@@ -41,8 +38,6 @@ ENTITY_SUFFIXES = (
     "标签",
     "评论",
     "附件",
-    "用户",
-    "客户",
     "审批",
     "发票",
     "预算",
@@ -50,7 +45,25 @@ ENTITY_SUFFIXES = (
     "工单",
     "商品",
     "库存",
-)
+    "订单",
+    "客户",
+    "用户",
+    "账号",
+    "权限",
+    "角色",
+    "流程",
+    "通知",
+    "消息",
+    "文档",
+    "文件",
+    "设备",
+    "课程",
+    "学生",
+    "教师",
+    "员工",
+    "部门",
+    "门店",
+]
 
 RESOURCE_MAP = {
     "用户": "users",
@@ -75,6 +88,7 @@ RESOURCE_MAP = {
 }
 
 BASE_FIELDS = ["id", "name", "status", "created_at"]
+GENERIC_ENTITIES = {"工作台", "申请", "记录", "功能", "页面"}
 
 
 def split_sentences(text: str) -> list[str]:
@@ -96,31 +110,16 @@ def extract_actors(text: str, audience: str = "") -> list[str]:
 
 
 def extract_entities(title: str, raw_text: str) -> list[str]:
-    pattern = re.compile(
-        r"([\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9]{0,9}(?:" + "|".join(ENTITY_SUFFIXES) + "))"
-    )
+    text = f"{title or ''}\n{raw_text or ''}"
     found: list[str] = []
-    for source in (title or "", raw_text or ""):
-        for match in pattern.findall(source):
-            name = _clean_entity(match.strip())
-            if name and name not in found and name not in {"系统", "功能", "页面", "工作台", "申请", "记录"}:
-                found.append(name)
-    if found:
-        return found[:6]
+    for term in sorted(ENTITY_TERMS, key=len, reverse=True):
+        if term in text and not any(term in existing for existing in found):
+            found.append(term)
+    result = [term for term in found if term not in GENERIC_ENTITIES]
+    if result:
+        return result[:6]
     fallback = (title or "核心对象").strip()
     return [fallback]
-
-
-def _clean_entity(name: str) -> str:
-    for prefix in ("客服", "用户", "客户", "管理员", "财务审核员", "运营人员"):
-        rest = name[len(prefix) :]
-        if name.startswith(prefix) and rest and any(suffix in rest for suffix in ENTITY_SUFFIXES):
-            name = rest
-            break
-    for prefix in ("需要", "想要", "可以", "能够", "提交", "创建", "查看", "编辑", "管理", "填写", "处理", "一个", "新的", "在"):
-        while name.startswith(prefix) and len(name) > len(prefix):
-            name = name[len(prefix) :]
-    return name.strip("，,。 ")
 
 
 def resource_name(entity: str) -> str:
