@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from spec_loom.adapters.crypto import SecretBox
 from spec_loom.adapters.db import Store
-from spec_loom.adapters.model_api import ScriptedModel
+from spec_loom.adapters.model_api import OpenAICompatibleClient, ScriptedModel
 from spec_loom.app.service import SpecService, ValidationError
 from spec_loom.domain.compiler import build_questions, compile_spec, diff_specs, extract_actors, extract_entities
 from spec_loom.iface.web import create_app
+from spec_loom.ports import ModelFailure
 from fastapi.testclient import TestClient
 
 
@@ -533,3 +537,44 @@ def test_duplicate_409_does_not_conflict_with_empty_list_200(sample, service):
     assert spec["completeness"] == 100
     assert spec["status"] == "ready"
     assert spec["conflicts"] == []
+
+
+
+def test_model_client_maps_auth_error_and_timeout():
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if "unauthorized" in self.path:
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"error":"unauthorized"}')
+                return
+            if "forbidden" in self.path:
+                self.send_response(403)
+                self.end_headers()
+                return
+            time.sleep(1)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"choices":[{"message":{"content":"late"}}]}')
+
+        def log_message(self, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        client = OpenAICompatibleClient(timeout=1)
+        for path, category in (("unauthorized", "auth"), ("forbidden", "auth")):
+            with pytest.raises(ModelFailure) as failure:
+                client.complete(f"{base}/{path}", "sk-test", "test-model", [])
+            assert failure.value.category == category
+        with pytest.raises(ModelFailure) as timeout:
+            OpenAICompatibleClient(timeout=0.2).complete(f"{base}/slow", "sk-test", "test-model", [])
+        assert timeout.value.category == "timeout"
+    finally:
+        server.shutdown()
+        server.server_close()
