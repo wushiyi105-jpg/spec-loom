@@ -1109,7 +1109,7 @@ def _empty_explanation(draft):
         (_empty_interface_refs, "接口 #1 缺少来源引用"),
         (_drop_field_sources, "缺少字段来源映射"),
         (_drop_one_field_source, "缺少来源引用"),
-        (_empty_one_field_source, "含空来源引用"),
+        (_empty_one_field_source, "缺少来源引用"),
         (_drop_judgment, "缺少可展示的判断"),
         (_empty_explanation, "缺少可展示的解释"),
     ],
