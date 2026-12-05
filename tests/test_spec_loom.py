@@ -51,7 +51,7 @@ def answered_requirement(service, requirement):
 
 
 def test_extract_actors_and_entities():
-    text = "客服提交客户退款申请，财务审核员批准，系统记录审计。"
+    text = "客服提交客户退款申请，填写订单，财务审核员批准，系统记录审计。"
     assert "客服" in extract_actors(text)
     assert "财务审核员" in extract_actors(text)
     entities = extract_entities("客户退款申请工作台", text)
