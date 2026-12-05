@@ -7,19 +7,20 @@ import re
 from typing import Any
 
 ACTOR_TERMS = [
+    "财务审核员",
+    "运营人员",
+    "项目经理",
     "客户",
     "用户",
     "访客",
     "管理员",
     "审核员",
     "运营",
-    "运营人员",
     "销售",
     "财务",
     "客服",
     "开发",
     "测试",
-    "项目经理",
     "系统",
 ]
 
@@ -88,8 +89,8 @@ def extract_actors(text: str, audience: str = "") -> list[str]:
         value = value.strip()
         if value and value not in found:
             found.append(value)
-    for term in ACTOR_TERMS:
-        if term in (text or "") and term not in found:
+    for term in sorted(ACTOR_TERMS, key=len, reverse=True):
+        if term in (text or "") and not any(term in existing for existing in found):
             found.append(term)
     return found or ["用户"]
 
