@@ -113,7 +113,10 @@ def test_service_versions_compare_and_exports(service, sample):
     comparison = service.compare(sample.id)
     assert comparison["current"].version == 2
     assert comparison["previous"].version == 1
-    assert comparison["changes"]
+    decision_change = next(item for item in comparison["changes"] if item["section"] == "问题决策")
+    assert "q4" in decision_change["before"]
+    assert "q4" in decision_change["after"]
+    assert "重复订单号" in decision_change["after"]
     markdown = service.export_markdown(sample.id)
     assert "# 客户退款申请工作台" in markdown
     exported = service.export_json(sample.id)

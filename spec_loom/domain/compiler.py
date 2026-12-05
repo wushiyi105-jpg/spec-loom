@@ -379,17 +379,39 @@ def diff_specs(previous: dict[str, Any] | None, current: dict[str, Any]) -> list
         before = previous.get(key)
         after = current.get(key)
         if json.dumps(before, ensure_ascii=False, sort_keys=True) != json.dumps(after, ensure_ascii=False, sort_keys=True):
+            if key == "decisions":
+                before_text, after_text = _decision_summary(before, after)
+            else:
+                before_text, after_text = _summarize(before), _summarize(after)
             changes.append(
                 {
                     "section": label,
                     "change": "changed",
-                    "before": _summarize(before),
-                    "after": _summarize(after),
+                    "before": before_text,
+                    "after": after_text,
                 }
             )
     if not changes:
         changes.append({"section": "spec", "change": "unchanged", "before": "无结构变化", "after": "无结构变化"})
     return changes
+
+
+def _decision_summary(before: Any, after: Any) -> tuple[str, str]:
+    before_map = {
+        item.get("question_id", ""): item.get("answer", "") for item in (before or []) if isinstance(item, dict)
+    }
+    after_map = {item.get("question_id", ""): item.get("answer", "") for item in (after or []) if isinstance(item, dict)}
+    changed = [
+        question_id
+        for question_id in sorted(set(before_map) | set(after_map))
+        if before_map.get(question_id) != after_map.get(question_id)
+    ]
+    if not changed:
+        return _summarize(before), _summarize(after)
+    return (
+        "；".join(f"{question_id}: {before_map.get(question_id, '—')[:80]}" for question_id in changed),
+        "；".join(f"{question_id}: {after_map.get(question_id, '—')[:80]}" for question_id in changed),
+    )
 
 
 def _summarize(value: Any) -> str:
