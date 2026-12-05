@@ -1,27 +1,27 @@
 # Build Status
 
-- Version: `0.2.0`
-- Stage: SL1—SL3 review candidate
+- Version: `0.2.1`
+- Stage: SL-R1—R6 review candidate
 - Author: shiyi / 18384198104
 - Branch: `codex/initial-build`
-- Base: `647c241350fd42cba7b3f9036b4c0890d78dcea6`
+- Base: `bd5cbed39a134883a00266c6b392577f14366d87`
 
-## Implemented in 0.2.0
+## Implemented in 0.2.1
 
-- **SL1 AI capabilities:** BYOK settings with encrypted local Key; explicit preview/confirm; model
-  judgment, explanation, draft generation, bounded tool planning; task statuses for awaiting
-  confirmation, running, succeeded, partial, failed, cancelled, and saved.
-- **Answer-to-contract:** q2 fields flow into entity required fields and POST contracts, uniqueness into
-  409, q4 into 422/403 scenarios; completeness is content validation, not answer count.
-- **SL2 pages:** profile, settings, AI settings, assistant index/task/result, help, error and empty
-  states; default export setting is used by the workbench button.
-- **SL3 engineering:** SQLAlchemy 2 + Alembic with a legacy 0.1.0 database migration; ports/adapters/app/
-  iface separation; packaged migration resources; `docs/AI_CAPABILITIES.md`.
-- JSON API for assistant preview, confirm, read, and save.
-- Source tests for answer/contract sync, content completeness, BYOK encryption, no-request save, four
-  capabilities, tool planning, config drift, invalid JSON, cancel, settings/export, pages, legacy
-  migration, persistence, immutability, comparison, and errors.
-- Real Chromium evidence against a local synthetic OpenAI-compatible HTTP server.
+- **SL-R1 configuration/confirmation:** each model call re-reads the same generation; delete/recreate
+  cannot reuse a pending confirmation; requirement/answer/version content fingerprints bind the scope;
+  tools and initial messages only use the confirmed snapshot.
+- **SL-R2 execution gates:** atomic claim, token/lease, cancel-wins terminal state, stale-run recovery,
+  and one-transaction idempotent save.
+- **SL-R3 contract:** global/conditional required fields and global/conditional unique keys remain
+  distinct; save recomputes completeness and checks from current content.
+- **SL-R4 sources:** confirmed source index, reference resolution for findings/explanations/fields/
+  interfaces/scenarios/sources, and observations marked sent only on the next actual request.
+- **SL-R5 HTTP/evidence:** redirect refusal with zero target requests and no Authorization forwarding;
+  browser evidence measures redirect-target hits and key visibility.
+- **SL-R6 engineering:** `AGENTS.md`, `docs/PRODUCT_STANDARD.md`, and `StorePort`; `app` uses the Protocol.
+- **0.2.0 capabilities retained:** three-column UI, four model capabilities, base pages, SQLAlchemy 2 +
+  Alembic with legacy migration, Markdown/JSON export, and version comparison.
 
 ## Verification contract
 

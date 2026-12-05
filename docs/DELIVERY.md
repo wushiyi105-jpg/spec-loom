@@ -17,19 +17,20 @@ Open <http://127.0.0.1:8770>. The sample has two rules versions so comparison ha
 | --- | --- |
 | `spec_loom/domain/compiler.py` | Requirement-to-spec compiler, contracts, scenarios, diff, export |
 | `spec_loom/domain/contract.py` | Answer-to-contract extraction and content validation |
-| `spec_loom/ports.py` | Model port and domain errors |
-| `spec_loom/adapters/db.py` | SQLAlchemy 2 storage and Alembic upgrade |
+| `spec_loom/ports.py` | Model/store ports and domain errors |
+| `spec_loom/adapters/db.py` | SQLAlchemy 2 storage, atomic execution gates, Alembic upgrade |
 | `spec_loom/adapters/crypto.py` | Local Fernet key storage |
-| `spec_loom/adapters/model_api.py` | OpenAI-compatible BYOK adapter and scripted test double |
+| `spec_loom/adapters/model_api.py` | OpenAI-compatible BYOK adapter, redirect refusal, scripted double |
 | `spec_loom/app/service.py` | Requirements, answers, versions, settings, profile, export |
-| `spec_loom/app/assistant.py` | Preview/confirm, four capabilities, tools, budget, cancel, save |
+| `spec_loom/app/assistant.py` | Confirmed scope, generation checks, tools, budget, cancel, idempotent save |
 | `spec_loom/iface/web.py` | Pages, JSON API, settings, assistant tasks |
 | `spec_loom/iface/cli.py` | `init`, `sample`, `serve`, `version` |
-| `spec_loom/resources/migrations/` | Alembic baseline and 0.2.0 AI/standard migration |
+| `spec_loom/resources/migrations/` | Alembic baseline, 0.2.x AI/standard and execution-gate migrations |
 | `spec_loom/resources/templates/` | Landing, queue, intake, workbench, compare, assistant, settings, help, error |
 | `tests/test_spec_loom.py` | Source tests for domain, service, AI, migration, pages, and API |
 | `scripts/ui_evidence.py` | Real Chromium flow with a local synthetic model endpoint |
 | `docs/AI_CAPABILITIES.md` | BYOK, four capabilities, lifecycle, source/completeness rules, limits |
+| `docs/PRODUCT_STANDARD.md` | Repository product standard summary and portfolio link |
 
 ## Evidence
 

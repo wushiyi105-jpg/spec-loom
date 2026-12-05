@@ -11,10 +11,12 @@ import pytest
 from spec_loom.adapters.crypto import SecretBox
 from spec_loom.adapters.db import Store
 from spec_loom.adapters.model_api import OpenAICompatibleClient, ScriptedModel
+from spec_loom.app.assistant import AssistantService
 from spec_loom.app.service import SpecService, ValidationError
 from spec_loom.domain.compiler import build_questions, compile_spec, diff_specs, extract_actors, extract_entities
+from spec_loom.domain.contract import parse_answer_contract
 from spec_loom.iface.web import create_app
-from spec_loom.ports import ModelFailure
+from spec_loom.ports import Conflict, ModelFailure
 from fastapi.testclient import TestClient
 
 
@@ -462,7 +464,6 @@ def test_assistant_rejects_changed_config_and_records_failure(tmp_path, store, s
         model="changed-model",
         key_ciphertext=store.get_ai_config(with_secret=True)["key_ciphertext"],
         key_last4="1234",
-        version=9,
         now="2026-12-05T00:00:00+08:00",
     )
     conflict = client.post(f"/api/assistant/{task_id}/confirm")
@@ -589,3 +590,354 @@ def test_conflicting_answers_block_ready(sample, service):
     assert spec["status"] == "draft"
     assert spec["completeness"] < 100
     assert any(item.get("field") == "order_no" for item in spec["conflicts"])
+
+def _direct_assistant(store, secret_path, model):
+    service = SpecService(store)
+    return AssistantService(store, service, SecretBox(secret_path), model)
+
+
+def _configure_store_ai(store, secret_path, key="sk-test-1234", base_url="http://127.0.0.1:9/v1", model="synthetic"):
+    box = SecretBox(secret_path)
+    store.save_ai_config(
+        base_url=base_url,
+        model=model,
+        key_ciphertext=box.encrypt(key),
+        key_last4=key[-4:],
+        now="2026-12-05T00:00:00+08:00",
+    )
+    return box
+
+
+def _requirement_for_model(service):
+    return answered_requirement(
+        service,
+        service.create_requirement(
+            "客户退款申请工作台",
+            "客服创建客户退款申请，填写订单号、退款金额和原因。财务审核员可以批准或驳回，客服只能查看自己的申请。",
+            "客服,财务审核员",
+            "退款金额不能超过订单金额；审批需要审计记录。",
+        ),
+    )
+
+
+def test_conditional_contract_keeps_reject_note_conditional(service, sample):
+    requirement = answered_requirement(service, sample)
+    questions = [item.to_dict() for item in requirement.questions]
+    contract = parse_answer_contract(questions)
+    assert "review_note" not in contract["required"]
+    assert contract["conditional_required"] == [
+        {"field": "review_note", "when": "驳回", "refs": ["answer:q4"]}
+    ]
+    spec = compile_spec(requirement.to_dict(), questions)
+    primary = spec["entities"][0]
+    assert "review_note" not in primary["required"]
+    post = next(item for item in spec["interfaces"] if item["method"] == "POST")
+    assert "驳回时 review_note 必填" in post["contract"]
+    assert spec["status"] == "ready"
+    assert spec["completeness"] == 100
+
+
+def test_conditional_unique_is_not_global(service):
+    requirement = service.create_requirement(
+        "退款申请",
+        "客服创建退款申请，填写订单号、退款金额和原因。",
+        "客服",
+        "审批需要审计记录。",
+    )
+    service.answer(requirement.id, "q2", "必填订单号、退款金额和原因；订单号在未关闭申请中唯一。")
+    loaded = service.get_requirement(requirement.id)
+    contract = parse_answer_contract([item.to_dict() for item in loaded.questions])
+    assert contract["unique"] == []
+    assert contract["conditional_unique"] == [
+        {"fields": ["order_no"], "when": "未关闭申请", "refs": ["answer:q2"]}
+    ]
+    spec = compile_spec(loaded.to_dict(), [item.to_dict() for item in loaded.questions])
+    post = next(item for item in spec["interfaces"] if item["method"] == "POST")
+    assert "订单号在未关闭申请中唯一" in post["contract"]
+
+
+def test_save_recomputes_content_checks_and_rejects_fake_ready(tmp_path, store, service):
+    requirement = _requirement_for_model(service)
+    draft = _model_draft(requirement, requirement.questions)
+    scripted = ScriptedModel([json.dumps(draft)])
+    assistant = _direct_assistant(store, tmp_path / "secret.key", scripted)
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task = assistant.preview(requirement.id, "核对", True)
+    task = assistant.confirm(task["id"])
+    assert task["status"] == "succeeded"
+
+    spec = json.loads(json.dumps(task["result"]["spec"]))
+    spec["scenarios"] = []
+    spec["status"] = "ready"
+    spec["completeness"] = 100
+    spec["checks"] = [{"key": "fake", "label": "伪造", "passed": True, "weight": 100}]
+    updated = assistant.save_version(task["id"], json.dumps(spec, ensure_ascii=False))
+    saved = service.store.get_spec(requirement.id, updated["result"]["saved_spec"]["version"])
+    assert saved is not None
+    assert saved.spec["status"] == "draft"
+    assert saved.spec["completeness"] < 100
+    assert any(item["key"] == "scenarios" and not item["passed"] for item in saved.spec["checks"])
+
+
+def test_save_is_idempotent_and_input_change_blocks_save(tmp_path, store, service):
+    requirement = _requirement_for_model(service)
+    draft = _model_draft(requirement, requirement.questions)
+    assistant = _direct_assistant(store, tmp_path / "secret.key", ScriptedModel([json.dumps(draft), json.dumps(draft)]))
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task = assistant.confirm(assistant.preview(requirement.id, "核对", True)["id"])
+    first = assistant.save_version(task["id"], json.dumps(task["result"]["spec"], ensure_ascii=False))
+    second = assistant.save_version(task["id"], json.dumps(task["result"]["spec"], ensure_ascii=False))
+    assert first["result"]["saved_spec"]["version"] == second["result"]["saved_spec"]["version"]
+    assert len(service.specs(requirement.id)) == 1
+
+    second_task = assistant.confirm(assistant.preview(requirement.id, "核对", True)["id"])
+    service.answer(requirement.id, "q4", "金额超过订单金额返回 422；无权限返回 403。")
+    with pytest.raises(Conflict):
+        assistant.save_version(second_task["id"], json.dumps(second_task["result"]["spec"], ensure_ascii=False))
+
+
+def test_two_confirmers_only_run_once(tmp_path, store):
+    requirement = _requirement_for_model(SpecService(store))
+    draft = _model_draft(requirement, requirement.questions)
+    entered = threading.Event()
+    release = threading.Event()
+
+    class BlockingModel:
+        def __init__(self):
+            self.calls = 0
+            self.lock = threading.Lock()
+
+        def complete(self, base_url, api_key, model, messages):
+            with self.lock:
+                self.calls += 1
+            entered.set()
+            release.wait(3)
+            return json.dumps(draft)
+
+    model = BlockingModel()
+    other_store = Store(tmp_path / "spec_loom.db")
+    other_store.init()
+    first_assistant = _direct_assistant(store, tmp_path / "secret.key", model)
+    second_assistant = _direct_assistant(other_store, tmp_path / "secret.key", model)
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task_id = first_assistant.preview(requirement.id, "核对", True)["id"]
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def confirm(assistant):
+        barrier.wait()
+        try:
+            assistant.confirm(task_id)
+        except Conflict as exc:
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=confirm, args=(first_assistant,)),
+        threading.Thread(target=confirm, args=(second_assistant,)),
+    ]
+    for thread in threads:
+        thread.start()
+    assert entered.wait(2)
+    release.set()
+    for thread in threads:
+        thread.join(5)
+    assert model.calls == 1
+    assert len(errors) == 1
+    assert store.get_task(task_id)["status"] == "succeeded"
+
+
+def test_cancel_wins_over_late_model_result(tmp_path, store):
+    requirement = _requirement_for_model(SpecService(store))
+    draft = _model_draft(requirement, requirement.questions)
+    entered = threading.Event()
+    release = threading.Event()
+
+    class BlockingModel:
+        def complete(self, base_url, api_key, model, messages):
+            entered.set()
+            release.wait(3)
+            return json.dumps(draft)
+
+    assistant = _direct_assistant(store, tmp_path / "secret.key", BlockingModel())
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task_id = assistant.preview(requirement.id, "核对", True)["id"]
+
+    def run():
+        assistant.confirm(task_id)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert entered.wait(2)
+    assistant.cancel(task_id)
+    release.set()
+    thread.join(5)
+    assert store.get_task(task_id)["status"] == "cancelled"
+
+
+def test_config_change_after_first_call_stops_next_request(tmp_path, store):
+    requirement = _requirement_for_model(SpecService(store))
+    calls = 0
+
+    class ConfigDeletingModel:
+        def complete(self, base_url, api_key, model, messages):
+            nonlocal calls
+            calls += 1
+            store.delete_ai_config()
+            return json.dumps(
+                {
+                    "judgment": {"findings": []},
+                    "explanation": [],
+                    "tool_request": {"name": "read_answers", "arguments": {}},
+                }
+            )
+
+    assistant = _direct_assistant(store, tmp_path / "secret.key", ConfigDeletingModel())
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task = assistant.confirm(assistant.preview(requirement.id, "核对", True)["id"])
+    assert calls == 1
+    assert task["status"] == "partial"
+    assert "配置" in task["error"]
+    assert all(not step["sent"] for step in task["trace"])
+
+
+def test_same_last4_key_replacement_changes_fingerprint(tmp_path, store):
+    requirement = _requirement_for_model(SpecService(store))
+    assistant = _direct_assistant(store, tmp_path / "secret.key", ScriptedModel([json.dumps(_model_draft(requirement, requirement.questions))]))
+    _configure_store_ai(store, tmp_path / "secret.key", key="sk-first-1234")
+    task = assistant.preview(requirement.id, "核对", True)
+    _configure_store_ai(store, tmp_path / "secret.key", key="sk-other-1234")
+    with pytest.raises(Conflict):
+        assistant.confirm(task["id"])
+
+
+def test_stale_execution_cannot_write_terminal(store):
+    requirement = store.create_requirement(
+        "stale",
+        "客服创建退款申请，填写订单号和金额。",
+        "客服",
+        "",
+        [],
+    )
+    task_id = "ait_stale"
+    store.create_task(
+        {
+            "id": task_id,
+            "requirement_id": requirement.id,
+            "status": "awaiting_confirmation",
+            "mode": "model",
+            "config_version": 1,
+            "config_fingerprint": "",
+            "input_fingerprint": "sha256:x",
+            "requirement_revision": 1,
+            "scope_json": "{}",
+            "result_json": None,
+            "trace_json": "[]",
+            "calls_used": 0,
+            "budget_calls": 3,
+            "cancel_requested": 0,
+            "execution_token": "",
+            "lease_expires_at": "",
+            "saved_spec_id": "",
+            "saved_spec_version": 0,
+            "error": "",
+            "created_at": "2026-12-05T00:00:00+00:00",
+            "updated_at": "2026-12-05T00:00:00+00:00",
+        }
+    )
+    assert store.claim_task(
+        task_id,
+        "token-a",
+        "2026-12-05T00:00:00+00:00",
+        "2026-12-05T00:00:01+00:00",
+        requirement_revision=1,
+        input_fingerprint="sha256:x",
+    )
+    assert not store.finish_task(
+        task_id,
+        "token-b",
+        "succeeded",
+        result_json=None,
+        trace_json="[]",
+        error="",
+        now="2026-12-05T00:00:02+00:00",
+    )
+    assert store.recover_stale_tasks("2026-12-05T00:00:03+00:00") == 1
+    assert store.get_task(task_id)["status"] == "partial"
+
+
+def test_config_generation_survives_delete(tmp_path, store):
+    box = SecretBox(tmp_path / "secret.key")
+    store.save_ai_config(
+        base_url="http://127.0.0.1:9/v1",
+        model="one",
+        key_ciphertext=box.encrypt("sk-same-1234"),
+        key_last4="1234",
+        now="2026-12-05T00:00:00+08:00",
+    )
+    first = store.get_ai_config(with_secret=True)["version"]
+    store.delete_ai_config()
+    store.save_ai_config(
+        base_url="http://127.0.0.1:9/v1",
+        model="one",
+        key_ciphertext=box.encrypt("sk-same-1234"),
+        key_last4="1234",
+        now="2026-12-05T00:00:01+08:00",
+    )
+    second = store.get_ai_config(with_secret=True)["version"]
+    assert second > first
+
+
+def test_redirect_is_refused_and_target_gets_no_authorization():
+    target_hits = []
+
+    class TargetHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            target_hits.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            return
+
+    target = ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler)
+    target_thread = threading.Thread(target=target.serve_forever, daemon=True)
+    target_thread.start()
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/capture")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            return
+
+    redirect = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    redirect_thread = threading.Thread(target=redirect.serve_forever, daemon=True)
+    redirect_thread.start()
+    try:
+        with pytest.raises(ModelFailure) as failure:
+            OpenAICompatibleClient(timeout=1).complete(
+                f"http://127.0.0.1:{redirect.server_port}/v1",
+                "sk-secret",
+                "test",
+                [],
+            )
+        assert failure.value.category == "redirect"
+        assert target_hits == []
+    finally:
+        redirect.shutdown()
+        redirect.server_close()
+        target.shutdown()
+        target.server_close()
+
+
+def test_invalid_model_source_refs_block_ready(tmp_path, store, service):
+    requirement = _requirement_for_model(service)
+    draft = _model_draft(requirement, requirement.questions, sources=[{"section": "entities", "label": "伪造", "refs": ["requirement:999"]}])
+    assistant = _direct_assistant(store, tmp_path / "secret.key", ScriptedModel([json.dumps(draft)]))
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task = assistant.confirm(assistant.preview(requirement.id, "核对", True)["id"])
+    assert task["status"] == "partial"
+    assert task["result"]["spec"]["status"] == "draft"
+    assert any("来源不存在" in item or "越界" in item for item in task["result"]["problems"])

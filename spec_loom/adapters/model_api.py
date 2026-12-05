@@ -12,9 +12,17 @@ from spec_loom.ports import ModelFailure
 MAX_RESPONSE = 2_000_000
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every 3xx before urllib can copy Authorization to a new host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
 class OpenAICompatibleClient:
     def __init__(self, timeout: int = 30) -> None:
         self.timeout = timeout
+        self._opener = urllib.request.build_opener(_NoRedirect())
 
     def complete(self, base_url: str, api_key: str, model: str, messages: list[dict]) -> str:
         url = base_url.rstrip("/") + "/chat/completions"
@@ -29,10 +37,13 @@ class OpenAICompatibleClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(MAX_RESPONSE + 1)
         except urllib.error.HTTPError as exc:
-            category = "auth" if exc.code in {401, 403} else "http"
+            if 300 <= exc.code < 400:
+                category = "redirect"
+            else:
+                category = "auth" if exc.code in {401, 403} else "http"
             raise ModelFailure(f"模型服务返回 HTTP {exc.code}", category=category) from exc
         except TimeoutError as exc:
             raise ModelFailure("模型服务超时", category="timeout") from exc

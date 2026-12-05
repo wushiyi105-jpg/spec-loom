@@ -4,10 +4,11 @@ Spec Loom turns a rough product requirement into a reviewable, executable specif
 original requirement, the open questions, and the generated specification side by side so every
 decision can be traced to a sentence or an answer.
 
-Version 0.2.0 keeps the deterministic compiler as the offline mode and final validator. When a user
+Version 0.2.1 keeps the deterministic compiler as the offline mode and final validator. When a user
 configures a BYOK model, the assistant adds judgment, explanation, draft generation, and bounded tool
 planning. Model generation is never saved automatically: the user reviews and confirms the immutable
-version.
+version. Configuration generations, content-bound confirmation, atomic execution/save gates, and
+source resolution are enforced in code; see [the product standard](docs/PRODUCT_STANDARD.md).
 
 ## What it produces
 
@@ -63,9 +64,9 @@ set `SPEC_LOOM_DATA_DIR` to use another directory.
 
 ## Storage
 
-SQLAlchemy 2 + Alembic. Fresh databases create the baseline tables and the 0.2.0 AI/settings tables.
-A legacy 0.1.0 SQLite file is stamped at the baseline revision and upgraded in place without dropping
-requirements, answers, or specs.
+SQLAlchemy 2 + Alembic. Fresh databases create the baseline tables and the 0.2.x AI/settings/execution
+tables. A legacy 0.1.0 SQLite file is stamped at the baseline revision and upgraded in place without
+dropping requirements, answers, or specs.
 
 ## Development
 

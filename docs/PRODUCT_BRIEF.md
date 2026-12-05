@@ -1,6 +1,6 @@
 # Product Brief
 
-Version 0.2.0 · 2026-12-05
+Version 0.2.1 · 2026-12-05
 
 ## Problem
 

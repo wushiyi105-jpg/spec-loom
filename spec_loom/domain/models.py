@@ -21,6 +21,7 @@ class Requirement:
     status: str
     created_at: str
     updated_at: str
+    revision: int = 1
     questions: list["Question"] = field(default_factory=list)
     latest_spec: dict[str, Any] | None = None
     spec_version: int = 0
@@ -35,6 +36,7 @@ class Requirement:
             "status": self.status,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "revision": self.revision,
             "questions": [q.to_dict() for q in self.questions],
             "latest_spec": self.latest_spec,
             "spec_version": self.spec_version,

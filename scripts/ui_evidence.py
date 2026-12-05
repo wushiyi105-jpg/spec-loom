@@ -1,4 +1,4 @@
-"""Create deterministic browser evidence for Spec Loom 0.2.0."""
+"""Create deterministic browser evidence for Spec Loom 0.2.1."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from spec_loom.adapters.model_api import OpenAICompatibleClient
 from spec_loom.app.service import SpecService
 from spec_loom.domain.compiler import compile_spec
 from spec_loom.iface.web import create_app
+from spec_loom.ports import ModelFailure
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "artifacts" / "ui"
@@ -115,8 +116,66 @@ def file_digest(path: Path) -> dict[str, Any]:
     return {"name": path.name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
+def redirect_probe() -> dict[str, Any]:
+    """Measure whether the production adapter can be redirected to a second host."""
+    target_requests: list[str | None] = []
+
+    class TargetHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_args) -> None:
+            return
+
+        def do_POST(self) -> None:  # noqa: N802
+            target_requests.append(self.headers.get("Authorization"))
+            body = b'{"choices":[{"message":{"content":"redirected"}}]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    target = HTTPServer(("127.0.0.1", 0), TargetHandler)
+    target_thread = threading.Thread(target=target.serve_forever, daemon=True)
+    target_thread.start()
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_args) -> None:
+            return
+
+        def do_POST(self) -> None:  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/capture")
+            self.end_headers()
+
+    redirect = HTTPServer(("127.0.0.1", 0), RedirectHandler)
+    redirect_thread = threading.Thread(target=redirect.serve_forever, daemon=True)
+    redirect_thread.start()
+    category = ""
+    try:
+        try:
+            OpenAICompatibleClient(timeout=2).complete(
+                f"http://127.0.0.1:{redirect.server_port}/v1",
+                "sk-redirect-test",
+                "redirect-test",
+                [],
+            )
+        except ModelFailure as exc:
+            category = exc.category
+    finally:
+        redirect.shutdown()
+        redirect.server_close()
+        target.shutdown()
+        target.server_close()
+    return {
+        "status": "tested",
+        "category": category,
+        "target_requests": len(target_requests),
+        "authorization_received": any(value for value in target_requests),
+    }
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    probe = redirect_probe()
     temp = tempfile.TemporaryDirectory(prefix="spec-loom-ui-")
     root = Path(temp.name)
     store = Store(root / "spec_loom.db")
@@ -130,7 +189,6 @@ def main() -> None:
         model="synthetic-ui",
         key_ciphertext=secrets.encrypt(KEY),
         key_last4=KEY[-4:],
-        version=1,
         now="2026-12-05T13:30:00+08:00",
     )
 
@@ -254,6 +312,10 @@ def main() -> None:
         shot(page, "11-settings-1280", "/app/settings")
         shot(page, "12-profile-1280", "/app/profile")
         shot(page, "13-ai-settings-1280", "/app/settings/ai")
+        api_key_visible = KEY in page.content()
+        for locator in page.locator("input[name=api_key]").all():
+            if locator.input_value() == KEY:
+                api_key_visible = True
         shot(page, "14-help-1280", "/help")
         shot(page, "15-workbench-768", f"/app/requirements/{requirement.id}", 768)
         shot(page, "16-workbench-390", f"/app/requirements/{requirement.id}", 390)
@@ -267,13 +329,14 @@ def main() -> None:
         raise RuntimeError("导出文件为空")
     summary = {
         "product": "spec-loom",
-        "version": "0.2.0",
+        "version": "0.2.1",
         "requirement_id": requirement.id,
         "spec_version": service.latest_spec(requirement.id).version if service.latest_spec(requirement.id) else 0,
         "base_url": base,
         "model_requests": len(BODIES),
-        "redirect_target_hits": 0,
-        "api_key_visible": False,
+        "redirect_target_hits": probe["target_requests"],
+        "redirect_probe": probe,
+        "api_key_visible": api_key_visible,
         "flow": [
             "浏览器新建需求并生成问题",
             "逐题保存六个回答",
@@ -292,7 +355,7 @@ def main() -> None:
     (OUT / "case-record.md").write_text(
         "\n".join(
             [
-                "# Spec Loom 0.2.0 浏览器证据",
+                "# Spec Loom 0.2.1 浏览器证据",
                 "",
                 f"- 需求：{requirement.title}",
                 f"- 需求 ID：{requirement.id}",

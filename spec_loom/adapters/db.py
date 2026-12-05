@@ -13,9 +13,11 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
 
 from spec_loom.domain.models import Question, Requirement, SpecVersion, now_iso
 from spec_loom.paths import MIGRATIONS_DIR
+from spec_loom.ports import Conflict
 
 
 class Store:
@@ -80,8 +82,8 @@ class Store:
         with self._lock, self._connection() as connection:
             connection.execute(
                 text(
-                    "INSERT INTO requirements(id, title, raw_text, audience, constraints, status, created_at, updated_at) "
-                    "VALUES(:id, :title, :raw_text, :audience, :constraints, 'draft', :created_at, :updated_at)"
+                    "INSERT INTO requirements(id, title, raw_text, audience, constraints, status, created_at, updated_at, revision) "
+                    "VALUES(:id, :title, :raw_text, :audience, :constraints, 'draft', :created_at, :updated_at, 1)"
                 ),
                 {
                     "id": requirement_id,
@@ -139,6 +141,7 @@ class Store:
                     status=data["status"],
                     created_at=data["created_at"],
                     updated_at=data["updated_at"],
+                    revision=data.get("revision", 1),
                     latest_spec={
                         "open_count": data["open_count"],
                         "question_count": data["question_count"],
@@ -188,6 +191,7 @@ class Store:
             status=data["status"],
             created_at=data["created_at"],
             updated_at=data["updated_at"],
+            revision=data.get("revision", 1),
             questions=questions,
             latest_spec=latest_spec,
             spec_version=spec_row._mapping["version"] if spec_row else 0,
@@ -200,7 +204,7 @@ class Store:
             connection.execute(
                 text(
                     "UPDATE requirements SET title=:title, raw_text=:raw_text, audience=:audience, "
-                    "constraints=:constraints, updated_at=:updated_at WHERE id=:id"
+                    "constraints=:constraints, updated_at=:updated_at, revision=revision+1 WHERE id=:id"
                 ),
                 {
                     "title": title,
@@ -215,7 +219,7 @@ class Store:
     def set_status(self, requirement_id: str, status: str) -> None:
         with self._lock, self._connection() as connection:
             connection.execute(
-                text("UPDATE requirements SET status=:status, updated_at=:updated_at WHERE id=:id"),
+                text("UPDATE requirements SET status=:status, updated_at=:updated_at, revision=revision+1 WHERE id=:id"),
                 {"status": status, "updated_at": now_iso(), "id": requirement_id},
             )
 
@@ -233,7 +237,7 @@ class Store:
             # Answering every question is not itself a complete spec. The next
             # generation/validation decides whether the requirement is ready.
             connection.execute(
-                text("UPDATE requirements SET status='draft', updated_at=:updated_at WHERE id=:id"),
+                text("UPDATE requirements SET status='draft', updated_at=:updated_at, revision=revision+1 WHERE id=:id"),
                 {"updated_at": now_iso(), "id": requirement_id},
             )
         return True
@@ -317,6 +321,17 @@ class Store:
             data["key_ciphertext"] = ""
         return data
 
+    def get_ai_config_generation(self) -> int:
+        with self._connection() as connection:
+            meta = connection.execute(
+                text("SELECT generation FROM ai_config_meta WHERE id=1")
+            ).fetchone()
+            config = connection.execute(text("SELECT version FROM ai_config WHERE id=1")).fetchone()
+        return max(
+            int(meta._mapping["generation"]) if meta else 0,
+            int(config._mapping["version"]) if config else 0,
+        )
+
     def save_ai_config(
         self,
         *,
@@ -324,10 +339,18 @@ class Store:
         model: str,
         key_ciphertext: str,
         key_last4: str,
-        version: int,
         now: str,
     ) -> dict[str, Any]:
+        """Persist a configuration and advance a non-reusable generation."""
         with self._lock, self._connection() as connection:
+            meta = connection.execute(
+                text("SELECT generation FROM ai_config_meta WHERE id=1")
+            ).fetchone()
+            config = connection.execute(text("SELECT version FROM ai_config WHERE id=1")).fetchone()
+            generation = max(
+                int(meta._mapping["generation"]) if meta else 0,
+                int(config._mapping["version"]) if config else 0,
+            ) + 1
             connection.execute(
                 text(
                     "INSERT INTO ai_config(id, base_url, model, key_ciphertext, key_last4, version, updated_at) "
@@ -341,15 +364,40 @@ class Store:
                     "model": model,
                     "key_ciphertext": key_ciphertext,
                     "key_last4": key_last4,
-                    "version": version,
+                    "version": generation,
                     "now": now,
                 },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO ai_config_meta(id, generation, updated_at) VALUES(1, :generation, :now) "
+                    "ON CONFLICT(id) DO UPDATE SET generation=excluded.generation, updated_at=excluded.updated_at"
+                ),
+                {"generation": generation, "now": now},
             )
         return self.get_ai_config() or {}
 
     def delete_ai_config(self) -> None:
+        """Delete the secret while keeping the generation monotonic."""
         with self._lock, self._connection() as connection:
+            meta = connection.execute(
+                text("SELECT generation FROM ai_config_meta WHERE id=1")
+            ).fetchone()
+            config = connection.execute(text("SELECT version FROM ai_config WHERE id=1")).fetchone()
+            generation = max(
+                int(meta._mapping["generation"]) if meta else 0,
+                int(config._mapping["version"]) if config else 0,
+            )
+            if config:
+                generation += 1
             connection.execute(text("DELETE FROM ai_config WHERE id=1"))
+            connection.execute(
+                text(
+                    "INSERT INTO ai_config_meta(id, generation, updated_at) VALUES(1, :generation, :now) "
+                    "ON CONFLICT(id) DO UPDATE SET generation=excluded.generation, updated_at=excluded.updated_at"
+                ),
+                {"generation": generation, "now": now_iso()},
+            )
 
     # Settings ---------------------------------------------------------------
     def get_setting(self, key: str, default: str = "") -> str:
@@ -384,6 +432,7 @@ class Store:
         data["result"] = json.loads(data.pop("result_json")) if data.get("result_json") else None
         data["trace"] = json.loads(data.pop("trace_json") or "[]")
         data["cancel_requested"] = bool(data.get("cancel_requested"))
+        data["saved_spec_version"] = int(data.get("saved_spec_version") or 0)
         return data
 
     def create_task(self, fields: dict[str, Any]) -> dict[str, Any]:
@@ -394,12 +443,18 @@ class Store:
             "mode",
             "config_version",
             "config_fingerprint",
+            "input_fingerprint",
+            "requirement_revision",
             "scope_json",
             "result_json",
             "trace_json",
             "calls_used",
             "budget_calls",
             "cancel_requested",
+            "execution_token",
+            "lease_expires_at",
+            "saved_spec_id",
+            "saved_spec_version",
             "error",
             "created_at",
             "updated_at",
@@ -440,46 +495,251 @@ class Store:
             ).fetchall()
         return [self._task(row) or {} for row in rows]
 
-    def update_task(self, task_id: str, **values: Any) -> None:
-        allowed = {
-            "status",
-            "result_json",
-            "trace_json",
-            "calls_used",
-            "cancel_requested",
-            "error",
-            "updated_at",
-        }
-        fields = {key: value for key, value in values.items() if key in allowed}
-        if not fields:
-            return
-        assignments = ", ".join(f"{key}=:{key}" for key in fields)
-        with self._connection() as connection:
-            connection.execute(
-                text(f"UPDATE assistant_tasks SET {assignments} WHERE id=:id"),
-                {**fields, "id": task_id},
-            )
-
-    def reserve_call(self, task_id: str, now: str) -> bool:
+    def claim_task(
+        self,
+        task_id: str,
+        token: str,
+        now: str,
+        lease_expires_at: str,
+        *,
+        requirement_revision: int,
+        input_fingerprint: str,
+    ) -> bool:
+        """Atomically move one awaiting task to running for a single executor."""
         with self._lock, self._connection() as connection:
             result = connection.execute(
                 text(
-                    "UPDATE assistant_tasks SET calls_used=calls_used+1, updated_at=:now "
-                    "WHERE id=:id AND status='running' AND cancel_requested=0 AND calls_used < budget_calls"
+                    "UPDATE assistant_tasks SET status='running', execution_token=:token, "
+                    "lease_expires_at=:lease, error='', updated_at=:now "
+                    "WHERE id=:id AND status='awaiting_confirmation' AND cancel_requested=0 "
+                    "AND input_fingerprint=:fingerprint "
+                    "AND EXISTS (SELECT 1 FROM requirements r WHERE r.id=assistant_tasks.requirement_id "
+                    "AND r.revision=:revision)"
                 ),
-                {"now": now, "id": task_id},
+                {
+                    "id": task_id,
+                    "token": token,
+                    "lease": lease_expires_at,
+                    "now": now,
+                    "fingerprint": input_fingerprint,
+                    "revision": requirement_revision,
+                },
+            )
+        return result.rowcount == 1
+
+    def update_running_task(self, task_id: str, token: str, now: str, **values: Any) -> bool:
+        """Update only the live executor and extend its lease."""
+        allowed = {"trace_json", "error", "lease_expires_at"}
+        fields = {key: value for key, value in values.items() if key in allowed}
+        if not fields:
+            return False
+        assignments = ", ".join(f"{key}=:{key}" for key in fields)
+        with self._connection() as connection:
+            result = connection.execute(
+                text(
+                    f"UPDATE assistant_tasks SET {assignments}, updated_at=:now "
+                    "WHERE id=:id AND status='running' AND cancel_requested=0 AND execution_token=:token"
+                ),
+                {**fields, "id": task_id, "token": token, "now": now},
+            )
+        return result.rowcount == 1
+
+    def reserve_call(self, task_id: str, token: str, now: str, lease_expires_at: str) -> bool:
+        """Pre-deduct one call only for the current, unexpired executor."""
+        with self._lock, self._connection() as connection:
+            result = connection.execute(
+                text(
+                    "UPDATE assistant_tasks SET calls_used=calls_used+1, lease_expires_at=:lease, updated_at=:now "
+                    "WHERE id=:id AND status='running' AND cancel_requested=0 "
+                    "AND execution_token=:token AND lease_expires_at > :now AND calls_used < budget_calls"
+                ),
+                {"now": now, "lease": lease_expires_at, "id": task_id, "token": token},
+            )
+        return result.rowcount == 1
+
+    def finish_task(
+        self,
+        task_id: str,
+        token: str,
+        status: str,
+        *,
+        result_json: str | None = None,
+        trace_json: str,
+        error: str,
+        now: str,
+    ) -> bool:
+        """Write a terminal result only if this executor still owns a live task."""
+        with self._lock, self._connection() as connection:
+            result = connection.execute(
+                text(
+                    "UPDATE assistant_tasks SET status=:status, result_json=:result_json, trace_json=:trace_json, "
+                    "error=:error, lease_expires_at='', updated_at=:now "
+                    "WHERE id=:id AND status='running' AND cancel_requested=0 AND execution_token=:token"
+                ),
+                {
+                    "id": task_id,
+                    "token": token,
+                    "status": status,
+                    "result_json": result_json,
+                    "trace_json": trace_json,
+                    "error": error,
+                    "now": now,
+                },
             )
         return result.rowcount == 1
 
     def cancel_task(self, task_id: str, now: str) -> None:
+        """Cancel wins over any late worker write, including an in-flight call."""
         with self._lock, self._connection() as connection:
             connection.execute(
                 text(
-                    "UPDATE assistant_tasks SET cancel_requested=1, updated_at=:now "
-                    "WHERE id=:id AND status IN ('awaiting_confirmation','running')"
+                    "UPDATE assistant_tasks SET cancel_requested=1, status='cancelled', error='用户取消', "
+                    "updated_at=:now WHERE id=:id AND status IN ('awaiting_confirmation','running')"
                 ),
                 {"now": now, "id": task_id},
             )
+
+    def recover_stale_tasks(self, now: str) -> int:
+        """Mark interrupted executions as partial instead of pretending they resumed."""
+        with self._lock, self._connection() as connection:
+            result = connection.execute(
+                text(
+                    "UPDATE assistant_tasks SET status='partial', lease_expires_at='', "
+                    "error='上次执行已中断，输入保留；请重新预览确认后运行。', updated_at=:now "
+                    "WHERE status='running' AND lease_expires_at <> '' AND lease_expires_at < :now"
+                ),
+                {"now": now},
+            )
+        return result.rowcount
+
+    def save_task_spec(
+        self,
+        task_id: str,
+        spec: dict[str, Any],
+        *,
+        requirement_status: str,
+        expected_fingerprint: str,
+        now: str,
+    ) -> tuple[SpecVersion, dict[str, Any]]:
+        """Idempotently save one spec and all projections in one transaction."""
+        try:
+            with self._lock, self._connection() as connection:
+                task_row = connection.execute(
+                    text("SELECT * FROM assistant_tasks WHERE id=:id"), {"id": task_id}
+                ).fetchone()
+                if task_row is None:
+                    raise KeyError(task_id)
+                task_data = dict(task_row._mapping)
+                if task_data["status"] == "saved" and task_data.get("saved_spec_id"):
+                    existing = connection.execute(
+                        text("SELECT * FROM specs WHERE id=:id"), {"id": task_data["saved_spec_id"]}
+                    ).fetchone()
+                    if existing is not None:
+                        return self._spec_version(existing), self._task(task_row) or {}
+                if task_data["status"] not in {"succeeded", "partial"}:
+                    raise Conflict("任务尚无可保存的规格")
+                if task_data.get("input_fingerprint") != expected_fingerprint:
+                    raise Conflict("任务确认范围已变化，当前草稿不能保存")
+                requirement_row = connection.execute(
+                    text("SELECT revision FROM requirements WHERE id=:id"),
+                    {"id": task_data["requirement_id"]},
+                ).fetchone()
+                if requirement_row is None:
+                    raise KeyError(task_data["requirement_id"])
+                if int(requirement_row._mapping["revision"]) != int(task_data["requirement_revision"]):
+                    raise Conflict("需求或回答已变化，当前草稿不能保存")
+                spec_id = f"spec_{uuid.uuid4().hex[:12]}"
+                version = int(
+                    connection.execute(
+                        text("SELECT MAX(version) AS version FROM specs WHERE requirement_id=:id"),
+                        {"id": task_data["requirement_id"]},
+                    ).scalar()
+                    or 0
+                ) + 1
+                connection.execute(
+                    text(
+                        "INSERT INTO assistant_saves(task_id, spec_id, requirement_id, version, created_at) "
+                        "VALUES(:task_id, :spec_id, :requirement_id, :version, :created_at)"
+                    ),
+                    {
+                        "task_id": task_id,
+                        "spec_id": spec_id,
+                        "requirement_id": task_data["requirement_id"],
+                        "version": version,
+                        "created_at": now,
+                    },
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO specs(id, requirement_id, version, spec_json, created_at) "
+                        "VALUES(:id, :requirement_id, :version, :spec_json, :created_at)"
+                    ),
+                    {
+                        "id": spec_id,
+                        "requirement_id": task_data["requirement_id"],
+                        "version": version,
+                        "spec_json": json.dumps(spec, ensure_ascii=False),
+                        "created_at": now,
+                    },
+                )
+                connection.execute(
+                    text(
+                        "UPDATE requirements SET status=:status, revision=revision+1, updated_at=:now "
+                        "WHERE id=:id"
+                    ),
+                    {
+                        "status": requirement_status,
+                        "now": now,
+                        "id": task_data["requirement_id"],
+                    },
+                )
+                result = json.loads(task_data["result_json"]) if task_data.get("result_json") else {}
+                result["saved_spec"] = {"id": spec_id, "version": version, "status": requirement_status}
+                connection.execute(
+                    text(
+                        "UPDATE assistant_tasks SET status='saved', result_json=:result_json, "
+                        "saved_spec_id=:spec_id, saved_spec_version=:version, lease_expires_at='', "
+                        "updated_at=:now WHERE id=:id"
+                    ),
+                    {
+                        "result_json": json.dumps(result, ensure_ascii=False),
+                        "spec_id": spec_id,
+                        "version": version,
+                        "now": now,
+                        "id": task_id,
+                    },
+                )
+                saved_row = connection.execute(
+                    text("SELECT * FROM specs WHERE id=:id"), {"id": spec_id}
+                ).fetchone()
+                task_row = connection.execute(
+                    text("SELECT * FROM assistant_tasks WHERE id=:id"), {"id": task_id}
+                ).fetchone()
+                return self._spec_version(saved_row), self._task(task_row) or {}
+        except IntegrityError:
+            # Another request already inserted the idempotency key; return its version.
+            task = self.get_task(task_id) or {}
+            saved = (task.get("result") or {}).get("saved_spec") or {}
+            if saved.get("id"):
+                row = self.get_spec_by_id(saved["id"])
+                if row is not None:
+                    return row, task
+            raise Conflict("保存请求发生并发冲突，请刷新后查看已有版本") from None
+
+    @staticmethod
+    def _spec_version(row: Any) -> SpecVersion:
+        return SpecVersion(
+            id=row._mapping["id"],
+            requirement_id=row._mapping["requirement_id"],
+            version=row._mapping["version"],
+            spec=json.loads(row._mapping["spec_json"]),
+            created_at=row._mapping["created_at"],
+        )
+
+    def get_spec_by_id(self, spec_id: str) -> SpecVersion | None:
+        with self._connection() as connection:
+            row = connection.execute(text("SELECT * FROM specs WHERE id=:id"), {"id": spec_id}).fetchone()
+        return self._spec_version(row) if row is not None else None
 
     def add_raw_response(self, task_id: str, step: int, content: str, created_at: str) -> None:
         with self._connection() as connection:

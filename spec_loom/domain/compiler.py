@@ -319,7 +319,19 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
         unique = entity.get("unique", [])
         example = {field: example_value(field) for field in fields if field not in {"id", "created_at"}}
         required_text = ", ".join(required) if required else "无额外必填字段"
-        unique_text = f"；409 业务键重复（{', '.join(unique)}）" if unique else "；409 业务键重复"
+        entity_condition_text = "；".join(
+            f"{item.get('when')}时 {item.get('field')} 必填"
+            for item in entity.get("conditional_required", [])
+        )
+        unique_parts = []
+        if unique:
+            unique_parts.append(f"409 业务键重复（{', '.join(unique)}）")
+        for item in entity.get("conditional_unique", []):
+            unique_parts.append(
+                f"{'/'.join(item.get('fields', []))}在{item.get('when')}中唯一，重复返回 409"
+            )
+        unique_text = "；".join(unique_parts)
+        condition_suffix = f"；{entity_condition_text}" if entity_condition_text else ""
         interfaces.extend(
             [
                 {
@@ -335,7 +347,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                     "path": f"/api/{resource}",
                     "resource": resource,
                     "purpose": f"创建{entity['name']}，校验必填字段并返回唯一 id。",
-                    "contract": f"body 必填: {required_text}；201 {{id, status}}；422 {{field, message}}{unique_text}",
+                    "contract": f"body 必填: {required_text}{condition_suffix}；201 {{id, status}}；422 {{field, message}}{('；' + unique_text) if unique_text else ''}",
                     "example": {"method": "POST", "path": f"/api/{resource}", "body": example},
                 },
                 {
@@ -363,11 +375,22 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
 
     primary_actor = actors[0] if actors else "用户"
     primary_entity = entities[0] if entities else "记录"
-    required_text = ", ".join(contract.get("required", [])) or "约定必填字段"
-    unique_text = ", ".join(contract.get("unique", []))
+    required_text = ", ".join(contract.get("required", [])) or "无额外必填字段"
+    conditional_required = contract.get("conditional_required", [])
+    conditional_unique = contract.get("conditional_unique", [])
+    condition_text = "；".join(
+        f"{item.get('when')}时 {item.get('field')} 必填" for item in conditional_required
+    )
+    unique_parts = []
+    if contract.get("unique"):
+        unique_parts.append(f"409 业务键重复（{', '.join(contract['unique'])}）")
+    for item in conditional_unique:
+        unique_parts.append(f"{'/'.join(item.get('fields', []))}在{item.get('when')}中唯一，重复返回 409")
+    unique_text = "；".join(unique_parts)
+    condition_suffix = f"；{condition_text}" if condition_text else ""
     duplicate_then = (
-        f"返回 409，返回已有记录的 id，{unique_text}未关闭记录唯一，不产生重复数据"
-        if unique_text
+        f"返回 409，返回已有记录的 id，{'；'.join(unique_parts)}，不产生重复数据"
+        if unique_parts
         else "返回 409，返回已有记录的 id，不产生重复数据"
     )
     scenarios = [
@@ -404,7 +427,15 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
             "refs": ["answer:q1", "answer:q4"],
         },
     ]
-    if "review_note" in contract.get("required", []):
+    conditional_review = next(
+        (
+            item
+            for item in conditional_required
+            if item.get("field") == "review_note" and item.get("when") == "驳回"
+        ),
+        None,
+    )
+    if conditional_review:
         scenarios.insert(
             2,
             {
@@ -507,7 +538,9 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
         "contract": {
             "fields": contract.get("fields", []),
             "required": contract.get("required", []),
+            "conditional_required": contract.get("conditional_required", []),
             "unique": contract.get("unique", []),
+            "conditional_unique": contract.get("conditional_unique", []),
             "status_codes": contract.get("status_codes", []),
             "error_codes": contract.get("error_codes", []),
         },

@@ -35,6 +35,9 @@ FIELD_SYNONYMS: list[tuple[str, str]] = [
     ("描述", "description"),
 ]
 
+OPTIONAL_MARKERS = ("可选", "非必填", "不必填")
+REVIEW_FIELDS = ("审核意见", "审批意见", "驳回原因")
+
 
 def _answer_map(questions: list[dict[str, Any]]) -> dict[str, str]:
     return {
@@ -52,38 +55,89 @@ def _extract_fields(text: str) -> list[str]:
     return fields
 
 
+def _clauses(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"[；;。\n]+", text or "") if part.strip()]
+
+
+def _tokens_for(field: str) -> list[str]:
+    return [token for token, mapped in FIELD_SYNONYMS if mapped == field]
+
+
+def _is_optional_in(text: str, field: str) -> bool:
+    for clause in _clauses(text):
+        if any(token in clause for token in _tokens_for(field)) and any(
+            marker in clause for marker in OPTIONAL_MARKERS
+        ):
+            return True
+    return False
+
+
+def _requires_in(text: str, field: str) -> bool:
+    for clause in _clauses(text):
+        if any(token in clause for token in _tokens_for(field)) and any(
+            marker in clause for marker in ("必填", "必须", "不能为空", "未填", "缺失")
+        ):
+            return True
+    return False
+
+
 def parse_answer_contract(questions: list[dict[str, Any]]) -> dict[str, Any]:
-    """Turn confirmed answers into fields, required keys, errors and checks."""
+    """Turn confirmed answers into global/conditional contract terms.
+
+    A condition is kept as a condition. "驳回时必填" must not become a global
+    required field, and "未关闭申请中唯一" must not become a global unique key.
+    """
     answers = _answer_map(questions)
+    q1 = answers.get("q1", "")
     q2 = answers.get("q2", "")
     q3 = answers.get("q3", "")
     q4 = answers.get("q4", "")
-    q1 = answers.get("q1", "")
     q5 = answers.get("q5", "")
     q6 = answers.get("q6", "")
 
     fields = _extract_fields(q2)
-    optional_markers = ("可选", "非必填", "不必填")
-    required = [field for field in fields if field not in {"status", "title"}]
-    if any(marker in q2 for marker in optional_markers):
-        # Only fields explicitly marked optional are removed; keep the default strict.
-        for field in list(required):
-            for token, mapped in FIELD_SYNONYMS:
-                if mapped == field and re.search(rf"{re.escape(token)}[^；;。]*(可选|非必填|不必填)", q2):
-                    required.remove(field)
-                    break
+    required = [field for field in fields if field not in {"status", "title"} and not _is_optional_in(q2, field)]
 
-    unique: list[str] = []
-    for token, field in FIELD_SYNONYMS:
-        if field in required and re.search(rf"{re.escape(token)}[^；;。]*唯一", q2):
-            if field not in unique:
-                unique.append(field)
-
-    if ("驳回" in q4 or "审批" in q4) and ("意见" in q4 or "原因" in q4):
+    conditional_required: list[dict[str, Any]] = []
+    review_text = " ".join([q2, q4])
+    review_is_conditional = any(
+        clause and "驳回" in clause and "意见" in clause
+        and any(marker in clause for marker in ("未填", "未填写", "缺失", "不能为空"))
+        for clause in _clauses(q4)
+    )
+    if any(token in review_text for token in REVIEW_FIELDS) or review_is_conditional:
         if "review_note" not in fields:
             fields.append("review_note")
-        if "review_note" not in required:
+        if "驳回" in q4 and (_requires_in(q4, "review_note") or review_is_conditional):
+            conditional_required.append(
+                {
+                    "field": "review_note",
+                    "when": "驳回",
+                    "refs": ["answer:q4"],
+                }
+            )
+        elif _requires_in(q4, "review_note") and "review_note" not in required:
             required.append("review_note")
+    # Preserve the primary answer order even when a conditional field was added.
+    fields = [field for field in dict.fromkeys(fields)]
+
+    unique: list[str] = []
+    conditional_unique: list[dict[str, Any]] = []
+    for field in fields:
+        for clause in _clauses(q2):
+            if not any(token in clause for token in _tokens_for(field)) or "唯一" not in clause:
+                continue
+            condition = ""
+            for marker in ("未关闭申请", "未关闭", "进行中", "有效申请"):
+                if marker in clause:
+                    condition = "未关闭申请"
+                    break
+            if condition:
+                conditional_unique.append(
+                    {"fields": [field], "when": condition, "refs": ["answer:q2"]}
+                )
+            elif field not in unique:
+                unique.append(field)
 
     status_codes = sorted({int(code) for code in re.findall(r"\b([1-5]\d\d)\b", " ".join([q3, q4]))})
     error_codes = sorted({int(code) for code in re.findall(r"\b(4\d\d|5\d\d)\b", q4)})
@@ -113,7 +167,9 @@ def parse_answer_contract(questions: list[dict[str, Any]]) -> dict[str, Any]:
         "answers": answers,
         "fields": fields,
         "required": required,
+        "conditional_required": conditional_required,
         "unique": unique,
+        "conditional_unique": conditional_unique,
         "status_codes": status_codes,
         "error_codes": error_codes,
         "permissions": permissions,
@@ -125,10 +181,24 @@ def parse_answer_contract(questions: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _merge_conditions(existing: Any, incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    values = [item for item in existing if isinstance(item, dict)] if isinstance(existing, list) else []
+    seen = {
+        (item.get("field"), item.get("when"), tuple(item.get("fields", [])))
+        for item in values
+    }
+    for item in incoming:
+        key = (item.get("field"), item.get("when"), tuple(item.get("fields", [])))
+        if key not in seen:
+            values.append(dict(item))
+            seen.add(key)
+    return values
+
+
 def apply_contract_to_entities(
     entities: list[dict[str, Any]], contract: dict[str, Any], raw_text: str
 ) -> list[dict[str, Any]]:
-    """Apply answer-backed fields to the primary entity, keeping source references."""
+    """Apply answer-backed fields to the primary entity, keeping conditions."""
     if not entities:
         return entities
     primary = entities[0]
@@ -136,28 +206,70 @@ def apply_contract_to_entities(
     for field in contract.get("fields", []):
         if field not in existing:
             existing.append(field)
-    required = [field for field in primary.get("required", []) if field in existing]
+    answer_fields = set(contract.get("fields", []))
+    required = [
+        field
+        for field in primary.get("required", [])
+        if field in existing and (field not in answer_fields or field in contract.get("required", []))
+    ]
     for field in contract.get("required", []):
         if field not in required:
             required.append(field)
     primary["fields"] = existing
     primary["required"] = required
-    primary.setdefault("unique", [])
+    conditional_unique_fields = {
+        field for item in contract.get("conditional_unique", []) for field in item.get("fields", [])
+    }
+    primary["unique"] = [
+        field
+        for field in primary.get("unique", [])
+        if field in existing and field not in conditional_unique_fields
+    ]
     for field in contract.get("unique", []):
         if field not in primary["unique"]:
             primary["unique"].append(field)
+    primary["conditional_required"] = _merge_conditions(
+        primary.get("conditional_required"), contract.get("conditional_required", [])
+    )
+    primary["conditional_unique"] = _merge_conditions(
+        primary.get("conditional_unique"), contract.get("conditional_unique", [])
+    )
     primary["field_sources"] = {
         field: ["answer:q2"] if field in contract.get("fields", []) else ["requirement:1"]
         for field in existing
     }
     if "review_note" in existing:
         primary["field_sources"]["review_note"] = ["answer:q4"]
+    for item in primary["conditional_required"]:
+        if item.get("field") in existing:
+            primary["field_sources"].setdefault(item["field"], item.get("refs", ["answer:q4"]))
     primary["answer_contract"] = {
         "required": list(primary["required"]),
+        "conditional_required": primary["conditional_required"],
         "unique": list(primary["unique"]),
+        "conditional_unique": primary["conditional_unique"],
         "raw_text_has_reason": "原因" in raw_text,
     }
     return entities
+
+
+def _has_conditional_terms(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return True
+    if value.get("field") and value.get("when"):
+        return True
+    return bool(value.get("fields")) and bool(value.get("when"))
+
+
+def _contract_has_conditions(contract_text: str, contract: dict[str, Any]) -> bool:
+    for item in contract.get("conditional_required", []):
+        if item.get("field") not in contract_text or item.get("when") not in contract_text:
+            return False
+    for item in contract.get("conditional_unique", []):
+        fields = item.get("fields", [])
+        if not fields or any(field not in contract_text for field in fields) or item.get("when") not in contract_text:
+            return False
+    return True
 
 
 def content_checks(
@@ -183,13 +295,20 @@ def content_checks(
     )
     contract_text = str(post.get("contract", ""))
     required = contract.get("required", [])
+    conditional = contract.get("conditional_required", [])
+    conditional_unique = contract.get("conditional_unique", [])
+    contract_complete = bool(required) and all(field in contract_text for field in required)
+    contract_complete = contract_complete and _contract_has_conditions(contract_text, contract)
+    contract_complete = contract_complete and all(
+        _has_conditional_terms(item) for item in [*conditional, *conditional_unique]
+    )
     add("actors", "至少一个明确角色", bool(actors), 8)
     add("entities", "实体包含字段与必填项", bool(entities) and bool(primary.get("fields")), 10)
     add("answer_fields", "回答 q2 解析出至少两个字段", len(contract.get("fields", [])) >= 2, 18)
     add(
         "contract_fields",
-        "POST 契约包含 q2 的全部必填字段",
-        bool(required) and all(field in contract_text for field in required),
+        "POST 契约包含全局/条件必填与唯一约束",
+        contract_complete,
         15,
     )
     add("success", "成功状态码已写入契约", bool(contract.get("checks", {}).get("success_contract")), 8)
@@ -220,7 +339,7 @@ def content_checks(
 
 
 def validate_generated_spec(spec: dict[str, Any], contract: dict[str, Any]) -> list[str]:
-    """Validate a model draft against answer-backed fields and contracts."""
+    """Validate a model draft against global and conditional contract terms."""
     problems: list[str] = []
     entities = spec.get("entities") if isinstance(spec.get("entities"), list) else []
     primary = entities[0] if entities else {}
@@ -234,9 +353,33 @@ def validate_generated_spec(spec: dict[str, Any], contract: dict[str, Any]) -> l
     missing_contract = [field for field in required if field not in post_text]
     if missing_contract:
         problems.append("POST 契约缺少必填字段: " + ", ".join(missing_contract))
+    for item in contract.get("conditional_required", []):
+        field, when = item.get("field"), item.get("when")
+        if field not in fields:
+            problems.append(f"模型草稿缺少条件字段: {field}")
+        if field not in post_text or when not in post_text:
+            problems.append(f"POST 契约缺少条件必填: {when}时{field}")
+        entity_conditions = primary.get("conditional_required", []) if isinstance(primary, dict) else []
+        if not any(
+            condition.get("field") == field and condition.get("when") == when
+            for condition in entity_conditions
+            if isinstance(condition, dict)
+        ):
+            problems.append(f"实体未表达条件必填: {when}时{field}")
     for field in contract.get("unique", []):
         if field not in post_text:
             problems.append(f"POST 契约缺少唯一约束: {field}")
+    for item in contract.get("conditional_unique", []):
+        for field in item.get("fields", []):
+            if field not in post_text or item.get("when") not in post_text:
+                problems.append(f"POST 契约缺少条件唯一: {item.get('when')}时{field}")
+        entity_conditions = primary.get("conditional_unique", []) if isinstance(primary, dict) else []
+        if not any(
+            condition.get("fields") == item.get("fields") and condition.get("when") == item.get("when")
+            for condition in entity_conditions
+            if isinstance(condition, dict)
+        ):
+            problems.append(f"实体未表达条件唯一: {item.get('when')}时{','.join(item.get('fields', []))}")
     scenario_text = " ".join(str(item.get("then", "")) for item in spec.get("scenarios", []) if isinstance(item, dict))
     for code in contract.get("error_codes", []):
         if str(code) not in scenario_text and str(code) not in post_text:

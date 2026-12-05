@@ -79,6 +79,7 @@ def create_app(
         store.init()
     else:
         root = store.db_path.parent
+    store.recover_stale_tasks(now_iso())
     service = SpecService(store)
     secrets = secrets or SecretBox(root / "secret.key")
     model = model or OpenAICompatibleClient(timeout=30)
@@ -418,13 +419,11 @@ def create_app(
             return RedirectResponse("/app/settings/ai?error=首次配置必须填写+API+Key", status_code=303)
         ciphertext = secrets.encrypt(api_key.strip()) if api_key.strip() else existing["key_ciphertext"]
         last4 = api_key.strip()[-4:] if api_key.strip() else existing["key_last4"]
-        version = int(existing["version"]) + 1 if existing else 1
         store.save_ai_config(
             base_url=base_url.strip(),
             model=model.strip(),
             key_ciphertext=ciphertext,
             key_last4=last4,
-            version=version,
             now=now_iso(),
         )
         return RedirectResponse("/app/settings/ai?saved=1", status_code=303)

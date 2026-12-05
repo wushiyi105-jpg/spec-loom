@@ -5,10 +5,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from spec_loom.adapters.db import Store
 from spec_loom.domain.compiler import build_questions, compile_spec, diff_specs, format_markdown
 from spec_loom.domain.models import Question, Requirement, SpecVersion
-from spec_loom.ports import ValidationError
+from spec_loom.ports import StorePort, ValidationError
 
 
 DEFAULT_SETTINGS = {
@@ -21,7 +20,7 @@ DEFAULT_SETTINGS = {
 
 
 class SpecService:
-    def __init__(self, store: Store):
+    def __init__(self, store: StorePort):
         self.store = store
         for key, value in DEFAULT_SETTINGS.items():
             if not self.store.get_setting(key):

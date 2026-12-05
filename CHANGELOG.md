@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1 - 2026-12-05
+
+- Bind each model request to the same re-read configuration generation and to content/revision
+  fingerprints for the requirement, answers, and selected version; deleting or replacing a key stops
+  later calls and requires a new preview.
+- Added atomic claim, execution token/lease, cancel-wins terminal writes, stale-run recovery, and a
+  single-transaction idempotent save keyed by task.
+- Kept conditional required fields and conditional unique keys distinct from global terms, and made
+  save recompute completeness/checks instead of trusting browser conclusions.
+- Added a confirmed source index and reference resolution, with observations marked sent only when a
+  subsequent model request is actually submitted.
+- Production HTTP now refuses redirects before Authorization can reach another host; browser evidence
+  measures redirect-target requests and key visibility instead of writing constants.
+- Added repository `AGENTS.md`, `docs/PRODUCT_STANDARD.md`, and a storage Protocol so the app layer no
+  longer imports the concrete SQLite adapter.
+
 ## 0.2.0 - 2026-12-05
 
 - Added BYOK AI assistant with encrypted local key, send-scope preview/confirm, model judgment,
