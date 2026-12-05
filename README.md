@@ -1,16 +1,25 @@
 # Spec Loom
 
-Spec Loom turns a rough product requirement into a reviewable, executable specification. It keeps the original requirement, the open questions, and the generated specification side by side so that a team can see where every decision came from.
+Spec Loom turns a rough product requirement into a reviewable, executable specification. It keeps the
+original requirement, the open questions, and the generated specification side by side so every
+decision can be traced to a sentence or an answer.
+
+Version 0.2.0 keeps the deterministic compiler as the offline mode and final validator. When a user
+configures a BYOK model, the assistant adds judgment, explanation, draft generation, and bounded tool
+planning. Model generation is never saved automatically: the user reviews and confirms the immutable
+version.
 
 ## What it produces
 
-- A requirement record with the original text and constraints.
-- A question list that exposes missing actors, data fields, error states, permissions, and non-functional limits.
-- A versioned specification with overview, actors, entities, required fields, HTTP interfaces with request/response contracts, acceptance scenarios, and trace links.
-- A comparison between two specification versions.
-- Markdown and JSON exports.
-
-The generator is deterministic. It does not call a model and does not need an API key, so the output can be tested and reviewed like ordinary code.
+- A requirement record with original text, actors, and constraints.
+- A question list that exposes missing fields, error states, permissions, and non-functional limits.
+- Answer-to-contract compilation: q2 fields become entity required fields and POST body contracts;
+  q3/q4 status codes become acceptance scenarios. Answering every question alone cannot make 100%.
+- A versioned specification with overview, actors, entities, request/response contracts, Given/When/Then
+  scenarios, judgment, explanation, content checks, and source references.
+- A comparison between versions and Markdown/JSON exports with author metadata.
+- AI assistant tasks with preview/confirm, four model capabilities, tool traces, budget, cancel, error
+  and partial states. See [AI capabilities](docs/AI_CAPABILITIES.md).
 
 ## Quick start
 
@@ -21,9 +30,19 @@ uv run spec-loom sample
 uv run spec-loom serve --port 8770
 ```
 
-Open <http://127.0.0.1:8770>.
+Open <http://127.0.0.1:8770>. The database and encrypted key file live in `~/.spec-loom` by default;
+set `SPEC_LOOM_DATA_DIR` to use another directory.
 
-The SQLite database lives in `~/.spec-loom/spec_loom.db` by default. Set `SPEC_LOOM_DATA_DIR` to use another directory.
+## Pages
+
+- `/app` — requirement queue
+- `/app/requirements/{id}` — three-column workbench
+- `/app/requirements/{id}/assistant` — preview and confirm a model task
+- `/app/assistant/{task_id}` — judgment, explanation, editable draft, trace, confirm-save
+- `/app/profile` — export author profile
+- `/app/settings` — default export format (actually used by the workbench export button)
+- `/app/settings/ai` — BYOK config, masked key, explicit connection test
+- `/help` — status and workflow guide
 
 ## API
 
@@ -31,43 +50,37 @@ The SQLite database lives in `~/.spec-loom/spec_loom.db` by default. Set `SPEC_L
 | --- | --- | --- |
 | `GET` | `/health` | Health check |
 | `GET` | `/api/requirements` | List requirements |
-| `POST` | `/api/requirements` | Create a requirement and its question list |
-| `GET` | `/api/requirements/{id}` | Read a requirement, questions, and latest spec |
+| `POST` | `/api/requirements` | Create a requirement and questions |
+| `GET` | `/api/requirements/{id}` | Read requirement, questions, latest spec |
 | `POST` | `/api/requirements/{id}/answers` | Answer one question |
-| `POST` | `/api/requirements/{id}/spec` | Compile and save a new specification version |
-| `GET` | `/api/requirements/{id}/spec` | Read the latest specification |
+| `POST` | `/api/requirements/{id}/spec` | Compile and save a rules spec version |
+| `GET` | `/api/requirements/{id}/spec` | Read the latest spec |
+| `POST` | `/api/requirements/{id}/assistant/preview` | Create a task awaiting confirmation |
+| `POST` | `/api/assistant/{task_id}/confirm` | Confirm and run the model task |
+| `GET` | `/api/assistant/{task_id}` | Read task status, result, and trace |
+| `POST` | `/api/assistant/{task_id}/save` | Save an edited draft as a new version |
 | `GET` | `/api/requirements/{id}/export.json` | Export requirement and spec as JSON |
 
-## Specification shape
+## Storage
 
-```json
-{
-  "title": "Customer refund review",
-  "status": "draft",
-  "overview": "...",
-  "actors": ["customer", "reviewer"],
-  "entities": [{"name": "refund request", "fields": ["id", "status"]}],
-  "interfaces": [{"method": "POST", "path": "/api/refunds", "purpose": "..."}],
-  "scenarios": [{"name": "happy_path", "given": "...", "when": "...", "then": "..."}],
-  "sources": [{"section": "actors", "refs": ["requirement:1"]}]
-}
-```
-
-`status` is `draft` while any question is open and `ready` once all questions have answers.
+SQLAlchemy 2 + Alembic. Fresh databases create the baseline tables and the 0.2.0 AI/settings tables.
+A legacy 0.1.0 SQLite file is stamped at the baseline revision and upgraded in place without dropping
+requirements, answers, or specs.
 
 ## Development
 
 ```bash
 uv run ruff check .
 uv run pytest
-```
-
-The browser evidence script creates a sample workspace and writes screenshots to `artifacts/ui`:
-
-```bash
 uv run python scripts/ui_evidence.py
 ```
 
+The browser evidence script runs a real Chromium session against a local synthetic OpenAI-compatible
+HTTP endpoint. CI uses no real provider key.
+
 ## Boundaries
 
-Spec Loom is a specification workbench, not a code generator. It does not prove that a requirement is desirable, and it does not replace product review. The generated HTTP surface is a starting contract; teams still decide authentication, storage, and rollout details.
+Spec Loom is a local single-user specification workbench, not a code generator, hosted SaaS, or proof
+that a requirement is desirable. It has no login, tenant isolation, team roles, payment, or hosted
+concurrency guarantee. The compiler is heuristic and the HTTP contracts are a starting point for
+implementation review. Real model quality, latency, cost, and user adoption are not verified in CI.

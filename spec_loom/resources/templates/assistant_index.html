@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}助手任务 · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">ASSISTANT TASKS</p>
+    <h1>助手任务</h1>
+    <p class="lede">所有任务都保留状态、错误与工具轨迹；生成结果不会自动保存成版本。</p>
+  </div>
+</section>
+{% if tasks %}
+<div class="task-list wide">
+  {% for item in tasks %}
+  <a class="task-row" href="/app/assistant/{{ item.id }}">
+    <span class="status-pill {{ item.status }}">{{ status_labels.get(item.status, item.status) }}</span>
+    <span>{{ item.scope.goal or "生成规格草稿" }}</span>
+    <span class="mono">{{ item.requirement_id }}</span>
+    <span class="mono">{{ item.created_at[:19] }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state"><span class="empty-mark">AI</span><h2>还没有助手任务</h2><p>打开任一需求工作台，进入“AI 助手”先预览再确认。</p><a class="button primary" href="/app">返回需求队列</a></div>
+{% endif %}
+{% endblock %}

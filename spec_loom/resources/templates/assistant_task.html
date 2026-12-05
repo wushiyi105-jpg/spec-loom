@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}助手任务 {{ task.id }} · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">TASK {{ task.id }}</p>
+    <h1>{{ task.scope.goal or "生成规格草稿" }}</h1>
+    <div class="head-meta">
+      <span class="status-pill {{ task.status }}">{{ status_labels.get(task.status, task.status) }}</span>
+      <span>{{ task.calls_used }} / {{ task.budget_calls }} 次调用</span>
+      <span>配置 v{{ task.config_version }}</span>
+      <span class="mono">{{ task.requirement_id }}</span>
+    </div>
+  </div>
+  <a class="button ghost" href="/app/requirements/{{ task.requirement_id }}">返回工作台</a>
+</section>
+{% if notice %}<div class="notice ok">{{ notice }}</div>{% endif %}
+{% if task.error %}<div class="notice error">{{ task.error }}</div>{% endif %}
+
+{% if task.status == "awaiting_confirmation" %}
+<section class="settings-form">
+  <h2>确认发送范围</h2>
+  <dl class="meta-list">
+    <div><dt>目标 host</dt><dd>{{ task.scope.destination.host }}</dd></div>
+    <div><dt>模型</dt><dd>{{ task.scope.destination.model }}</dd></div>
+    <div><dt>协议</dt><dd>{{ task.scope.destination.protocol }}</dd></div>
+    <div><dt>发送字段</dt><dd>{{ task.scope.sent_fields|join("、") }}</dd></div>
+    <div><dt>预算</dt><dd>{{ task.budget_calls }} 次模型调用</dd></div>
+  </dl>
+  <p class="panel-help">确认后才会把上述范围发送给模型。配置或需求在预览后变化时，发送会被拒绝并要求重新预览。</p>
+  <form method="post" action="/app/assistant/{{ task.id }}/confirm"><button class="button primary" type="submit">确认并运行</button></form>
+  <form method="post" action="/app/assistant/{{ task.id }}/cancel"><button class="button ghost" type="submit">取消任务</button></form>
+</section>
+{% endif %}
+
+{% if task.result %}
+<section class="spec-panel standalone">
+  <div class="panel-head spec-head">
+    <div><span class="panel-kicker">RESULT</span><h2>{{ "可执行规格" if task.result.spec.status == "ready" else "待校验草稿" }}</h2></div>
+    <span class="spec-version">{{ task.result.spec.completeness }}%</span>
+  </div>
+  <div class="spec-overview"><span class="mini-label">概述</span><p>{{ task.result.spec.overview }}</p><div class="actor-row">{% for actor in task.result.spec.actors %}<span class="actor-chip">{{ actor }}</span>{% endfor %}</div></div>
+  {% if task.result.spec.judgment and task.result.spec.judgment.findings %}
+  <div class="spec-section"><div class="spec-section-head"><h3>判断</h3><span>judgment</span></div>
+    {% for item in task.result.spec.judgment.findings %}<article class="finding {{ item.kind }}"><strong>{{ item.kind }} · {{ item.summary }}</strong><span class="trace-refs">{% for ref in item.refs %}<span class="ref-chip">{{ ref }}</span>{% endfor %}</span></article>{% endfor %}
+  </div>
+  {% endif %}
+  {% if task.result.spec.explanation %}
+  <div class="spec-section"><div class="spec-section-head"><h3>解释</h3><span>explanation</span></div>
+    {% for item in task.result.spec.explanation %}<article class="explanation"><span class="mini-label">{{ item.section }}</span><p>{{ item.why }}</p><span class="trace-refs">{% for ref in item.refs %}<span class="ref-chip">{{ ref }}</span>{% endfor %}</span></article>{% endfor %}
+  </div>
+  {% endif %}
+  <div class="spec-section"><div class="spec-section-head"><h3>实体</h3><span>entities</span></div><div class="entity-grid">{% for entity in task.result.spec.entities %}<div class="entity-card"><strong>{{ entity.name }}</strong><code>/api/{{ entity.resource }}</code><div class="field-chips">{% for field in entity.fields %}<span>{{ field }}</span>{% endfor %}</div></div>{% endfor %}</div></div>
+  <div class="spec-section"><div class="spec-section-head"><h3>接口</h3><span>interfaces</span></div><div class="endpoint-list">{% for item in task.result.spec.interfaces %}<div class="endpoint"><span class="method {{ item.method|lower }}">{{ item.method }}</span><code>{{ item.path }}</code><span class="endpoint-contract">{{ item.contract }}</span></div>{% endfor %}</div></div>
+  <div class="spec-section"><div class="spec-section-head"><h3>验收场景</h3><span>scenarios</span></div><div class="scenario-list">{% for scenario in task.result.spec.scenarios %}<article class="scenario"><div class="scenario-top"><span class="scenario-index">{{ loop.index }}</span><strong>{{ scenario.title }}</strong></div><p><b>Given</b> {{ scenario.given }}</p><p><b>When</b> {{ scenario.when }}</p><p><b>Then</b> {{ scenario.then }}</p></article>{% endfor %}</div></div>
+  {% if task.result.problems %}<div class="open-box"><strong>校验问题</strong><ul>{% for item in task.result.problems %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if task.status in ["succeeded", "partial"] %}
+  <form class="settings-form" method="post" action="/app/assistant/{{ task.id }}/save">
+    <h2>确认保存为不可变版本</h2>
+    <p class="panel-help">可直接修改页面、实体/字段、接口契约和 Given/When/Then。保存会再做一次结构/契约校验，并新增版本，不覆盖任何旧版本。</p>
+    <label>页面 / 概述<textarea name="overview" rows="3">{{ spec_parts.overview }}</textarea></label>
+    <label>实体、字段与必填（JSON 数组）<textarea class="json-editor" name="entities_json" rows="8">{{ spec_parts.entities }}</textarea></label>
+    <label>接口与请求/响应契约（JSON 数组）<textarea class="json-editor" name="interfaces_json" rows="8">{{ spec_parts.interfaces }}</textarea></label>
+    <label>Given/When/Then 验收场景（JSON 数组）<textarea class="json-editor" name="scenarios_json" rows="8">{{ spec_parts.scenarios }}</textarea></label>
+    <button class="button primary" type="submit">保存为新版本</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="settings-form">
+  <h2>工具轨迹</h2>
+  {% if task.trace %}
+  <div class="trace-list">
+    {% for item in task.trace %}
+    <div class="trace-row"><strong>step {{ item.step }}</strong><span>{{ item.request.name if item.request else "final" }}</span><span>{{ "已发送观察" if item.sent else "未发送" }}</span><p>{{ item.observation or item.next_action }}</p></div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="panel-help">尚无工具调用。</p>{% endif %}
+</section>
+{% endblock %}

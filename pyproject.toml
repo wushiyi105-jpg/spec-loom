@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spec-loom"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turn a rough requirement into an executable specification with questions, entities, interfaces and acceptance scenarios"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,6 +16,9 @@ dependencies = [
   "uvicorn>=0.30,<1",
   "jinja2>=3.1,<4",
   "python-multipart>=0.0.9,<1",
+  "sqlalchemy>=2.0,<3",
+  "alembic>=1.13,<2",
+  "cryptography>=43,<47",
 ]
 
 [project.optional-dependencies]
@@ -28,7 +31,13 @@ spec-loom = "spec_loom.iface.cli:app"
 include = ["spec_loom*"]
 
 [tool.setuptools.package-data]
-spec_loom = ["resources/templates/*.html", "resources/static/*.css"]
+spec_loom = [
+  "resources/templates/*.html",
+  "resources/static/*.css",
+  "resources/migrations/env.py",
+  "resources/migrations/script.py.mako",
+  "resources/migrations/versions/*.py",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

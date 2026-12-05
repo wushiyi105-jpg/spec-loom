@@ -6,6 +6,13 @@ import json
 import re
 from typing import Any
 
+from spec_loom.domain.contract import (
+    apply_contract_to_entities,
+    content_checks,
+    parse_answer_contract,
+    validate_generated_spec,
+)
+
 ACTOR_TERMS = [
     "财务审核员",
     "运营人员",
@@ -212,6 +219,55 @@ def _refs(section: str, sentence_count: int, answers: dict[str, str], question_i
     return refs
 
 
+def _find_conflicts(contract: dict[str, Any], open_questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return only explicit, inspectable conflicts; unknown remains an open question."""
+    answers = contract.get("answers", {})
+    q1 = str(answers.get("q1", ""))
+    q2 = str(answers.get("q2", ""))
+    q3 = str(answers.get("q3", ""))
+    q4 = str(answers.get("q4", ""))
+    conflicts: list[dict[str, Any]] = []
+    if "所有用户" in q1 and ("无权" in q1 or "其他角色" in q1):
+        conflicts.append(
+            {
+                "kind": "conflict",
+                "summary": "q1 同时表示所有用户可访问和其他角色无权",
+                "refs": ["answer:q1"],
+                "needs_confirmation": True,
+            }
+        )
+    for token, field in (("订单号", "order_no"), ("退款原因", "reason"), ("审核意见", "review_note")):
+        if re.search(rf"{token}[^；;。]*(非必填|可选)", q2) and re.search(rf"{token}[^；;。]*(必须|必填)", q4):
+            conflicts.append(
+                {
+                    "kind": "conflict",
+                    "summary": f"{token} 在 q2 标为可选，但在 q4 被要求必填",
+                    "refs": ["answer:q2", "answer:q4"],
+                    "needs_confirmation": True,
+                    "field": field,
+                }
+            )
+    if "重复" in q3 and "200" in q3 and ("重复" in q4 and "409" in q4):
+        conflicts.append(
+            {
+                "kind": "conflict",
+                "summary": "重复提交在 q3 返回 200，但在 q4 返回 409",
+                "refs": ["answer:q3", "answer:q4"],
+                "needs_confirmation": True,
+            }
+        )
+    if open_questions:
+        conflicts.append(
+            {
+                "kind": "missing",
+                "summary": f"仍有 {len(open_questions)} 个问题未回答，未知决策不能当成已确认",
+                "refs": [f"question:{item['id']}" for item in open_questions],
+                "needs_confirmation": True,
+            }
+        )
+    return conflicts
+
+
 def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -> dict[str, Any]:
     """Compile a requirement and its answers into a versioned specification."""
     raw_text = requirement.get("raw_text", "")
@@ -221,6 +277,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
     sentences = split_sentences(raw_text)
     answers = _answer_map(questions)
     open_questions = [item for item in questions if item.get("status") != "answered"]
+    contract = parse_answer_contract(questions)
 
     actors = extract_actors(raw_text, audience)
     entities = extract_entities(title, raw_text)
@@ -235,6 +292,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                 "required": [field for field in fields if field not in {"id", "created_at", "status"}],
             }
         )
+    entity_models = apply_contract_to_entities(entity_models, contract, raw_text)
 
     interfaces: list[dict[str, Any]] = []
     seen_resources: set[str] = set()
@@ -245,13 +303,16 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
         seen_resources.add(resource)
         fields = entity["fields"]
         required = entity["required"]
+        unique = entity.get("unique", [])
         example = {field: example_value(field) for field in fields if field not in {"id", "created_at"}}
         required_text = ", ".join(required) if required else "无额外必填字段"
+        unique_text = f"；409 业务键重复（{', '.join(unique)}）" if unique else "；409 业务键重复"
         interfaces.extend(
             [
                 {
                     "method": "GET",
                     "path": f"/api/{resource}",
+                    "resource": resource,
                     "purpose": f"分页列出{entity['name']}，支持状态和关键词过滤。",
                     "contract": "query: status?, q?, cursor?；200 {items, next_cursor}；403 无权限",
                     "example": {"method": "GET", "path": f"/api/{resource}?status=pending"},
@@ -259,13 +320,15 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                 {
                     "method": "POST",
                     "path": f"/api/{resource}",
+                    "resource": resource,
                     "purpose": f"创建{entity['name']}，校验必填字段并返回唯一 id。",
-                    "contract": f"body 必填: {required_text}；201 {{id, status}}；422 {{field, message}}；409 业务键重复",
+                    "contract": f"body 必填: {required_text}；201 {{id, status}}；422 {{field, message}}{unique_text}",
                     "example": {"method": "POST", "path": f"/api/{resource}", "body": example},
                 },
                 {
                     "method": "GET",
                     "path": f"/api/{resource}/{{id}}",
+                    "resource": resource,
                     "purpose": f"读取单个{entity['name']}及其当前状态。",
                     "contract": "200 记录对象；404 不存在；403 无权限",
                     "example": {"method": "GET", "path": f"/api/{resource}/obj_001"},
@@ -273,6 +336,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                 {
                     "method": "PATCH",
                     "path": f"/api/{resource}/{{id}}",
+                    "resource": resource,
                     "purpose": f"更新{entity['name']}的可变字段，拒绝非法状态迁移。",
                     "contract": "body: 可变字段；200 更新后对象；422 非法值；409 状态冲突",
                     "example": {
@@ -286,27 +350,37 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
 
     primary_actor = actors[0] if actors else "用户"
     primary_entity = entities[0] if entities else "记录"
+    required_text = ", ".join(contract.get("required", [])) or "约定必填字段"
+    unique_text = ", ".join(contract.get("unique", []))
+    duplicate_then = (
+        f"返回 409，返回已有记录的 id，{unique_text}未关闭记录唯一，不产生重复数据"
+        if unique_text
+        else "返回 409，返回已有记录的 id，不产生重复数据"
+    )
     scenarios = [
         {
             "name": "happy_path",
             "title": f"成功创建{primary_entity}",
             "given": f"{primary_actor}已登录并打开“{title}”工作台",
-            "when": f"提交包含必填字段的有效{primary_entity}",
+            "when": f"提交包含 {required_text} 的有效{primary_entity}",
             "then": "返回 201，记录获得唯一 id，初始状态为 pending，并出现在列表中",
+            "refs": ["requirement:1", "answer:q2", "answer:q3"],
         },
         {
             "name": "missing_required",
             "title": "必填字段缺失",
             "given": f"{primary_actor}已打开创建表单",
-            "when": "提交缺少必填字段的请求",
+            "when": f"提交缺少 {required_text} 的请求",
             "then": "返回 422，指出具体字段，不创建记录，表单保留已填内容",
+            "refs": ["answer:q2", "answer:q4"],
         },
         {
             "name": "duplicate_request",
             "title": "重复提交",
             "given": f"同一{primary_actor}已经提交过相同业务键的{primary_entity}",
             "when": "再次提交同一业务键",
-            "then": "返回 409，返回已有记录 id，不产生重复数据",
+            "then": duplicate_then,
+            "refs": ["answer:q2", "answer:q3", "answer:q4"],
         },
         {
             "name": "forbidden",
@@ -314,8 +388,39 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
             "given": f"{primary_actor}没有目标操作的权限",
             "when": "调用创建或修改接口",
             "then": "返回 403，不泄露记录内容，并记录一次拒绝审计",
+            "refs": ["answer:q1", "answer:q4"],
         },
     ]
+    if "review_note" in contract.get("required", []):
+        scenarios.insert(
+            2,
+            {
+                "name": "reject_without_note",
+                "title": "驳回未填审核意见",
+                "given": "财务审核员打开待审核记录并选择驳回",
+                "when": "提交空的审核意见",
+                "then": "返回 422，指出 review_note 必填，记录状态保持待审核",
+                "refs": ["answer:q4"],
+            },
+        )
+
+    unresolved_conflicts = _find_conflicts(contract, open_questions)
+    content_score, checks = content_checks(
+        actors=actors,
+        entities=entity_models,
+        interfaces=interfaces,
+        scenarios=scenarios,
+        open_questions=[item["prompt"] for item in open_questions],
+        contract=contract,
+        unresolved_conflicts=unresolved_conflicts,
+    )
+    validation = validate_generated_spec(
+        {"entities": entity_models, "interfaces": interfaces, "scenarios": scenarios, "sources": [1]},
+        contract,
+    )
+    if validation:
+        content_score = min(content_score, 80)
+    ready = content_score == 100 and not open_questions and not unresolved_conflicts
 
     overview_parts = sentences[:2] or [title]
     overview = " ".join(overview_parts)
@@ -323,19 +428,8 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
         overview = f"面向{audience}。{overview}"
     overview = overview[:260]
 
-    ready = not open_questions
-    completeness = 20
-    if len(raw_text) >= 40:
-        completeness += 10
-    if actors:
-        completeness += 10
-    if entities:
-        completeness += 10
-    if questions:
-        completeness += round(45 * len(answers) / len(questions))
-    if ready:
-        completeness = 100
-    completeness = min(100, completeness)
+    ready = content_score == 100 and not open_questions and not unresolved_conflicts
+    completeness = content_score
 
     decisions = [
         {
@@ -394,6 +488,17 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
         or ["未指定额外约束；默认按 95% 请求在 500ms 内返回设计。"],
         "decisions": decisions,
         "open_questions": open_prompts,
+        "conflicts": unresolved_conflicts,
+        "checks": checks,
+        "validation_problems": validation,
+        "contract": {
+            "fields": contract.get("fields", []),
+            "required": contract.get("required", []),
+            "unique": contract.get("unique", []),
+            "status_codes": contract.get("status_codes", []),
+            "error_codes": contract.get("error_codes", []),
+        },
+        "generation_mode": "rules",
         "sources": sources,
         "completeness": completeness,
         "question_count": len(qids),
@@ -476,6 +581,7 @@ def format_markdown(requirement: dict[str, Any], spec: dict[str, Any]) -> str:
         "",
         f"- 状态：`{spec.get('status')}`",
         f"- 完整度：{spec.get('completeness', 0)}%",
+        f"- 生成模式：`{spec.get('generation_mode', 'rules')}`",
         f"- 原始需求：{requirement.get('raw_text', '')}",
         "",
         "## 概述",
@@ -486,6 +592,16 @@ def format_markdown(requirement: dict[str, Any], spec: dict[str, Any]) -> str:
         "",
     ]
     lines.extend(f"- {actor}" for actor in spec.get("actors", []))
+    if spec.get("judgment", {}).get("findings"):
+        lines.extend(["", "## 判断", ""])
+        for item in spec["judgment"]["findings"]:
+            refs = ", ".join(item.get("refs", []))
+            lines.append(f"- **{item.get('kind')}** {item.get('summary')}（{refs}）")
+    if spec.get("explanation"):
+        lines.extend(["", "## 解释", ""])
+        for item in spec["explanation"]:
+            refs = ", ".join(item.get("refs", []))
+            lines.append(f"- **{item.get('section')}** {item.get('why')}（{refs}）")
     lines.extend(["", "## 实体", "", "| 实体 | 资源 | 必填 | 字段 |", "| --- | --- | --- | --- |"])
     for entity in spec.get("entities", []):
         lines.append(
@@ -508,7 +624,17 @@ def format_markdown(requirement: dict[str, Any], spec: dict[str, Any]) -> str:
                 "",
             ]
         )
-    lines.extend(["## 问题决策", ""])
+    if spec.get("checks"):
+        lines.extend(["", "## 内容校验", ""])
+        for item in spec["checks"]:
+            lines.append(
+                f"- {'通过' if item.get('passed') else '未通过'}：{item.get('label')}（{item.get('weight')} 分）"
+            )
+    if spec.get("conflicts"):
+        lines.extend(["", "## 待确认冲突", ""])
+        for item in spec["conflicts"]:
+            lines.append(f"- **{item.get('kind')}** {item.get('summary')}（{', '.join(item.get('refs', []))}）")
+    lines.extend(["", "## 问题决策", ""])
     if spec.get("decisions"):
         for item in spec["decisions"]:
             lines.append(f"- **{item['question']}** {item['answer']}")

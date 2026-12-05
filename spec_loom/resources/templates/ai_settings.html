@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}AI 设置 · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">BYOK</p>
+    <h1>AI 设置</h1>
+    <p class="lede">Key 只保存在本机并加密。保存不会发请求；“测试连接”是唯一会调用模型的动作。</p>
+  </div>
+  <a class="button ghost" href="/app/settings">返回设置</a>
+</section>
+{% if notice %}<div class="notice ok">{{ notice }}</div>{% endif %}
+{% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+<div class="settings-grid">
+  <form class="settings-form" method="post" action="/app/settings/ai">
+    <h2>{{ "更新连接" if config else "添加连接" }}</h2>
+    <label>API Base URL<input name="base_url" value="{{ config.base_url if config else '' }}" placeholder="https://api.example.com/v1" required></label>
+    <label>模型名<input name="model" value="{{ config.model if config else '' }}" placeholder="glm-4.6" required></label>
+    <label>API Key
+      <input name="api_key" type="password" autocomplete="new-password" placeholder="{{ '已保存 ' + config.key_last4 + '，留空则不修改' if config else '本次填写后加密保存' }}">
+    </label>
+    <p class="panel-help">预览页会显示目标 host、模型和协议；确认前不会发送任何需求内容。</p>
+    <button class="button primary" type="submit">保存配置（不测试）</button>
+  </form>
+  <div class="settings-form">
+    <h2>连接状态</h2>
+    {% if config %}
+    <dl class="meta-list">
+      <div><dt>host</dt><dd>{{ config.base_url }}</dd></div>
+      <div><dt>模型</dt><dd>{{ config.model }}</dd></div>
+      <div><dt>Key</dt><dd>•••• {{ config.key_last4 }}</dd></div>
+      <div><dt>配置版本</dt><dd>v{{ config.version }}</dd></div>
+    </dl>
+    <form method="post" action="/app/settings/ai/test">
+      <button class="button" type="submit">测试连接（会发送固定测试消息）</button>
+    </form>
+    <form method="post" action="/app/settings/ai/delete">
+      <button class="button danger" type="submit">删除本机 Key</button>
+    </form>
+    {% else %}
+    <div class="empty-state small"><h2>还没有模型连接</h2><p>无 Key 时仍可用规则离线生成，工作台会明确标注“规则离线”。</p></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

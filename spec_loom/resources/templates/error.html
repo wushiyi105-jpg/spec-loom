@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · Spec Loom{% endblock %}
+{% block content %}
+<div class="empty-state">
+  <span class="empty-mark">!</span>
+  <h1>{{ title }}</h1>
+  <p>{{ message }}</p>
+  <a class="button primary" href="{{ back or '/app' }}">返回</a>
+</div>
+{% endblock %}

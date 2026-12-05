@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}帮助 · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div><p class="eyebrow">HELP</p><h1>帮助</h1><p class="lede">先确认未知，再生成规格；模型生成和保存版本是两个独立动作。</p></div>
+</section>
+<div class="help-grid">
+  <section class="settings-form"><h2>1. 建需求</h2><p>粘贴原始需求、目标角色和约束。系统先列出会改变页面/接口/验收的问题。</p><pre>spec-loom init
+spec-loom sample
+spec-loom serve --reload</pre></section>
+  <section class="settings-form"><h2>2. 回答问题</h2><p>Q2 的字段会进入实体必填和 POST 契约；Q3/Q4 的状态码会进入验收场景。答题数量不等完整度。</p></section>
+  <section class="settings-form"><h2>3. 规则或模型</h2><p>无 Key 时点“规则生成新版本”，结果标注“规则离线”。配置 BYOK 后可先预览发送范围，再确认运行助手任务。</p></section>
+  <section class="settings-form"><h2>4. 保存版本</h2><p>助手结果是草稿，必须在任务页再次确认保存。每次保存新增版本，旧版本不变。</p></section>
+</div>
+<section class="settings-form">
+  <h2>状态说明</h2>
+  <p><span class="status-pill awaiting_confirmation">待确认</span> 已预览、未发送；<span class="status-pill running">运行中</span> 正在模型/工具步骤；<span class="status-pill succeeded">完成</span> 规格通过校验；<span class="status-pill partial">部分完成</span> 预算耗尽、工具未回读或草稿未过校验；<span class="status-pill failed">失败</span> HTTP/结构错误；<span class="status-pill cancelled">已取消</span> 用户取消。</p>
+</section>
+{% endblock %}

@@ -55,7 +55,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           "$RUNNER_TEMP/venv/bin/spec-loom" init --data-dir "$RUNNER_TEMP/spec-data"
-          "$RUNNER_TEMP/venv/bin/spec-loom" sample --data-dir "$RUNNER_TEMP/spec-data"
+          SAMPLE=$("$RUNNER_TEMP/venv/bin/spec-loom" sample --data-dir "$RUNNER_TEMP/spec-data")
+          echo "$SAMPLE"
+          REQ=$(echo "$SAMPLE" | awk '{print $2}')
           "$RUNNER_TEMP/venv/bin/spec-loom" serve --data-dir "$RUNNER_TEMP/spec-data" --port 8791 &
           SERVER_PID=$!
           for i in $(seq 1 30); do
@@ -63,6 +65,11 @@ jobs:
             sleep 0.5
           done
           curl -fsS http://127.0.0.1:8791/health
+          curl -fsS "http://127.0.0.1:8791/app/requirements/$REQ" > /dev/null
+          curl -fsS "http://127.0.0.1:8791/app/settings/ai" > /dev/null
+          curl -fsS "http://127.0.0.1:8791/app/assistant" > /dev/null
+          curl -fsS "http://127.0.0.1:8791/help" > /dev/null
+          curl -fsS "http://127.0.0.1:8791/api/requirements/$REQ" > /dev/null
           kill "$SERVER_PID"
 
   ui-evidence:

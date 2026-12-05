@@ -14,18 +14,34 @@
   </div>
   <div class="workbench-actions">
     <form method="post" action="/app/requirements/{{ requirement.id }}/generate">
-      <button class="button primary" type="submit">生成新版本</button>
+      <button class="button primary" type="submit">规则生成新版本</button>
     </form>
+    <a class="button ghost" href="/app/requirements/{{ requirement.id }}/assistant">AI 助手</a>
     <a class="button ghost" href="/app/requirements/{{ requirement.id }}/compare">版本对照</a>
-    <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export.md">导出 Markdown</a>
+    <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export">按默认格式导出</a>
   </div>
 </section>
 
 <div class="progress-strip">
-  <div class="progress-label"><span>规格完整度</span><strong>{{ spec.completeness }}%</strong></div>
+  <div class="progress-label"><span>内容完整度</span><strong>{{ spec.completeness }}%</strong></div>
   <div class="progress-track"><span style="width: {{ spec.completeness }}%"></span></div>
-  <p>{% if spec.open_questions %}还有 {{ spec.open_questions|length }} 个问题未回答，当前规格保持草稿。{% else %}问题已清空，可以进入开发评审。{% endif %}</p>
+  <p>
+    当前模式：<b>{{ "模型生成" if spec.generation_mode == "model" else "规则离线" }}</b>。
+    {% if spec.open_questions %}还有 {{ spec.open_questions|length }} 个问题未回答。{% endif %}
+    {% if spec.conflicts %}还有 {{ spec.conflicts|length }} 项未解决冲突/缺口。{% endif %}
+    完整度按内容校验计算，答题数量本身不会把规格推到 100%。
+  </p>
 </div>
+
+{% if spec.validation_problems or spec.conflicts %}
+<div class="open-box">
+  <strong>校验未通过 / 待确认</strong>
+  <ul>
+    {% for item in spec.validation_problems %}<li>{{ item }}</li>{% endfor %}
+    {% for item in spec.conflicts %}<li>{{ item.summary }} <span class="ref-chip">{{ item.refs|join(" · ") }}</span></li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
 
 <div class="workbench-grid">
   <aside class="panel source-panel">
@@ -89,6 +105,36 @@
       </div>
     </div>
 
+    {% if spec.judgment and spec.judgment.findings %}
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>判断</h3><span>judgment</span></div>
+      <div class="finding-list">
+        {% for item in spec.judgment.findings %}
+        <article class="finding {{ item.kind }}">
+          <strong>{{ item.kind }} · {{ item.summary }}</strong>
+          <span class="trace-refs">{% for ref in item.refs %}<span class="ref-chip">{{ ref }}</span>{% endfor %}</span>
+          {% if item.needs_confirmation %}<span class="status-pill draft">待确认</span>{% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if spec.explanation %}
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>解释</h3><span>explanation</span></div>
+      <div class="explanation-list">
+        {% for item in spec.explanation %}
+        <article class="explanation">
+          <span class="mini-label">{{ item.section }}</span>
+          <p>{{ item.why }}</p>
+          <span class="trace-refs">{% for ref in item.refs %}<span class="ref-chip">{{ ref }}</span>{% endfor %}</span>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
     <div class="spec-section">
       <div class="spec-section-head"><h3>实体</h3><span>entities</span></div>
       <div class="entity-grid">
@@ -96,7 +142,7 @@
         <div class="entity-card">
           <strong>{{ entity.name }}</strong>
           <code>/api/{{ entity.resource }}</code>
-          <div class="field-chips">{% for field in entity.fields %}<span>{{ field }}</span>{% endfor %}</div>
+          <div class="field-chips">{% for field in entity.fields %}<span class="{{ 'required' if field in entity.required else '' }}">{{ field }}</span>{% endfor %}</div>
         </div>
         {% endfor %}
       </div>
@@ -141,6 +187,34 @@
       <div class="decision-list">
         {% for item in spec.decisions %}
         <div class="decision"><span class="ref-chip">{{ item.question_id }}</span><p>{{ item.answer }}</p></div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>内容校验</h3><span>checks</span></div>
+      <div class="check-list">
+        {% for item in spec.checks %}
+        <div class="check {{ 'pass' if item.passed else 'fail' }}">
+          <span>{{ "通过" if item.passed else "未通过" }}</span>
+          <strong>{{ item.label }}</strong>
+          <small>{{ item.weight }} 分</small>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if tasks %}
+    <div class="spec-section">
+      <div class="spec-section-head"><h3>助手任务</h3><span>recent</span></div>
+      <div class="task-list">
+        {% for item in tasks %}
+        <a class="task-row" href="/app/assistant/{{ item.id }}">
+          <span class="status-pill {{ item.status }}">{{ item.status }}</span>
+          <span>{{ item.scope.goal or "生成规格草稿" }}</span>
+          <span class="mono">{{ item.created_at[:19] }}</span>
+        </a>
         {% endfor %}
       </div>
     </div>

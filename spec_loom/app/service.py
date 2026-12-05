@@ -8,15 +8,52 @@ from typing import Any
 from spec_loom.adapters.db import Store
 from spec_loom.domain.compiler import build_questions, compile_spec, diff_specs, format_markdown
 from spec_loom.domain.models import Question, Requirement, SpecVersion
+from spec_loom.ports import ValidationError
 
 
-class ValidationError(ValueError):
-    """Raised when a requirement or answer cannot be accepted."""
+DEFAULT_SETTINGS = {
+    "display_name": "本地用户",
+    "role": "产品负责人",
+    "author_name": "shiyi",
+    "author_contact": "18384198104",
+    "export_format": "markdown",
+}
 
 
 class SpecService:
     def __init__(self, store: Store):
         self.store = store
+        for key, value in DEFAULT_SETTINGS.items():
+            if not self.store.get_setting(key):
+                self.store.set_setting(key, value)
+
+    def settings(self) -> dict[str, str]:
+        values = dict(DEFAULT_SETTINGS)
+        values.update(self.store.get_settings())
+        return values
+
+    def save_profile(self, display_name: str, role: str, author_name: str, author_contact: str) -> None:
+        display_name = (display_name or "").strip()
+        role = (role or "").strip()
+        author_name = (author_name or "").strip()
+        author_contact = (author_contact or "").strip()
+        if not display_name or len(display_name) > 80:
+            raise ValidationError("显示名称需要 1—80 个字")
+        if len(role) > 80:
+            raise ValidationError("角色不能超过 80 个字")
+        if not author_name or len(author_name) > 80:
+            raise ValidationError("作者名需要 1—80 个字")
+        if len(author_contact) > 80:
+            raise ValidationError("联系方式不能超过 80 个字")
+        self.store.set_setting("display_name", display_name)
+        self.store.set_setting("role", role)
+        self.store.set_setting("author_name", author_name)
+        self.store.set_setting("author_contact", author_contact)
+
+    def save_defaults(self, export_format: str) -> None:
+        if export_format not in {"markdown", "json"}:
+            raise ValidationError("默认导出只支持 Markdown 或 JSON")
+        self.store.set_setting("export_format", export_format)
 
     def create_requirement(self, title: str, raw_text: str, audience: str = "", constraints: str = "") -> Requirement:
         title = (title or "").strip()
@@ -99,10 +136,16 @@ class SpecService:
         if requirement is None:
             raise KeyError(requirement_id)
         latest = self.store.get_spec(requirement_id)
+        settings = self.settings()
         return {
             "requirement": requirement.to_dict(),
             "spec": latest.spec if latest else None,
             "spec_version": latest.version if latest else 0,
+            "author": {
+                "name": settings["author_name"],
+                "contact": settings["author_contact"],
+                "display_name": settings["display_name"],
+            },
             "versions": [
                 {"version": item.version, "created_at": item.created_at} for item in self.store.list_specs(requirement_id)
             ],
@@ -114,7 +157,13 @@ class SpecService:
             raise KeyError(requirement_id)
         latest = self.store.get_spec(requirement_id)
         spec = latest.spec if latest else compile_spec(requirement.to_dict(), [q.to_dict() for q in requirement.questions])
-        return format_markdown(requirement.to_dict(), spec)
+        body = format_markdown(requirement.to_dict(), spec)
+        settings = self.settings()
+        body += (
+            f"\n\n---\n\n生成模式：`{spec.get('generation_mode', 'rules')}` · "
+            f"作者：{settings['author_name']} · 联系方式：{settings['author_contact']}\n"
+        )
+        return body
 
     def sample(self) -> Requirement:
         existing = [item for item in self.store.list_requirements() if item.title == "客户退款申请工作台"]

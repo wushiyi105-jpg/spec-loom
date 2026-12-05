@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}设置 · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">SETTINGS</p>
+    <h1>设置</h1>
+    <p class="lede">默认导出格式会直接作用于工作台的“按默认格式导出”按钮。</p>
+  </div>
+</section>
+{% if notice %}<div class="notice ok">{{ notice }}</div>{% endif %}
+{% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+<div class="settings-grid">
+  <form class="settings-form" method="post" action="/app/settings">
+    <h2>导出</h2>
+    <label>默认格式
+      <select name="export_format">
+        <option value="markdown" {{ "selected" if settings.export_format == "markdown" else "" }}>Markdown</option>
+        <option value="json" {{ "selected" if settings.export_format == "json" else "" }}>JSON</option>
+      </select>
+    </label>
+    <p class="panel-help">Markdown 适合评审，JSON 适合下游工具。两种格式都包含来源与完整度。</p>
+    <button class="button primary" type="submit">保存导出设置</button>
+  </form>
+  <div class="settings-form">
+    <h2>账户与模型</h2>
+    <p class="panel-help">个人资料决定导出署名；AI 设置管理 BYOK Key。</p>
+    <a class="button ghost" href="/app/profile">编辑个人资料</a>
+    <a class="button ghost" href="/app/settings/ai">AI 设置</a>
+    <a class="button ghost" href="/help">查看帮助</a>
+  </div>
+</div>
+{% endblock %}

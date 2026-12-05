@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}个人资料 · Spec Loom{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">PROFILE</p>
+    <h1>个人资料</h1>
+    <p class="lede">这些字段会进入导出的规格文件，不上传到模型。</p>
+  </div>
+  <a class="button ghost" href="/app/settings">返回设置</a>
+</section>
+{% if notice %}<div class="notice ok">{{ notice }}</div>{% endif %}
+{% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+<form class="settings-form" method="post" action="/app/profile">
+  <label>显示名称<input name="display_name" value="{{ settings.display_name }}" maxlength="80" required></label>
+  <label>角色<input name="role" value="{{ settings.role }}" maxlength="80"></label>
+  <label>作者署名<input name="author_name" value="{{ settings.author_name }}" maxlength="80" required></label>
+  <label>联系方式<input name="author_contact" value="{{ settings.author_contact }}" maxlength="80"></label>
+  <button class="button primary" type="submit">保存个人资料</button>
+</form>
+{% endblock %}

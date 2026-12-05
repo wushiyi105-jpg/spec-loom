@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import json
+import sqlite3
+
 import pytest
 
+from spec_loom.adapters.crypto import SecretBox
 from spec_loom.adapters.db import Store
+from spec_loom.adapters.model_api import ScriptedModel
 from spec_loom.app.service import SpecService, ValidationError
 from spec_loom.domain.compiler import build_questions, compile_spec, diff_specs, extract_actors, extract_entities
 from spec_loom.iface.web import create_app
@@ -69,12 +74,13 @@ def test_compile_ready_spec_has_entities_interfaces_scenarios(sample, service):
     assert any(item["method"] == "POST" for item in spec["interfaces"])
     assert any("body 必填" in item["contract"] for item in spec["interfaces"])
     assert all(entity["required"] for entity in spec["entities"])
-    assert {item["name"] for item in spec["scenarios"]} == {
+    assert {item["name"] for item in spec["scenarios"]} >= {
         "happy_path",
         "missing_required",
         "duplicate_request",
         "forbidden",
     }
+    assert any(item["name"] == "reject_without_note" for item in spec["scenarios"])
     assert len(spec["decisions"]) == 6
     assert spec["sources"]
 
@@ -152,10 +158,19 @@ def test_web_landing_and_api_flow(client):
     requirement_id = payload["id"]
     assert len(payload["questions"]) >= 6
 
+    answers = {
+        "q1": "客服可以创建并查看自己的申请；财务审核员可以查看全部并审批。",
+        "q2": "必填订单号、退款金额和原因；订单号唯一。",
+        "q3": "成功返回 201；重复提交返回 409。",
+        "q4": "金额缺失返回 422；无权限返回 403。",
+        "q5": "审批写入审计记录。",
+        "q6": "列表 500ms 内返回，单页最多 50 条。",
+    }
     for question in payload["questions"]:
+        answer = answers.get(question["id"], "按已确认规则执行，返回明确状态码。")
         response = client.post(
             f"/api/requirements/{requirement_id}/answers",
-            json={"question_id": question["id"], "answer": "按已确认规则执行，返回明确状态码。"},
+            json={"question_id": question["id"], "answer": answer},
         )
         assert response.status_code == 200
 
@@ -230,3 +245,281 @@ def test_api_unknown_question_and_invalid_payload(client, sample):
         json={"question_id": "q999", "answer": "不存在的回答"},
     )
     assert missing.status_code == 404
+
+def _model_draft(requirement, questions, *, findings=None, explanation=None, sources=None):
+    spec = compile_spec(requirement.to_dict(), [item.to_dict() for item in questions])
+    draft = {
+        "actors": spec["actors"],
+        "overview": spec["overview"],
+        "entities": spec["entities"],
+        "interfaces": spec["interfaces"],
+        "scenarios": spec["scenarios"],
+    }
+    return {
+        "judgment": {"findings": findings or []},
+        "explanation": explanation or [],
+        "draft": draft,
+        "sources": sources or spec["sources"],
+        "tool_request": None,
+        "next_action": "返回可编辑草稿",
+        "needs_review": False,
+    }
+
+
+def _configure_ai(client, base_url="http://127.0.0.1:9/v1", model="synthetic", key="sk-test-1234"):
+    response = client.post(
+        "/app/settings/ai",
+        data={"base_url": base_url, "model": model, "api_key": key},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+
+def test_q2_answers_change_contract_and_old_version_stays(service):
+    requirement = service.create_requirement(
+        "退款申请",
+        "客服创建退款申请，填写订单号和退款金额，财务审核员审批。",
+        "客服,财务审核员",
+        "审批需要审计记录。",
+    )
+    service.answer(requirement.id, "q2", "必填订单号、退款金额；订单号唯一。")
+    first = service.generate(requirement.id)
+    first_post = next(item for item in first.spec["interfaces"] if item["method"] == "POST")
+    assert "order_no" in first_post["contract"]
+    assert "amount" in first_post["contract"]
+    assert "reason" not in first_post["contract"]
+
+    service.answer(requirement.id, "q2", "必填订单号、退款金额、退款原因；订单号唯一。")
+    second = service.generate(requirement.id)
+    second_post = next(item for item in second.spec["interfaces"] if item["method"] == "POST")
+    assert "reason" in second_post["contract"]
+    assert second.version == first.version + 1
+    old = service.store.get_spec(requirement.id, first.version)
+    assert old.spec["interfaces"] == first.spec["interfaces"]
+
+
+def test_all_answers_alone_do_not_reach_100(service):
+    requirement = service.create_requirement("退款申请", "客服创建退款申请，填写订单号和金额。", "客服", "")
+    for question in requirement.questions:
+        service.answer(requirement.id, question.id, "按已确认规则执行，返回明确状态码。")
+    loaded = service.get_requirement(requirement.id)
+    spec = compile_spec(loaded.to_dict(), [item.to_dict() for item in loaded.questions])
+    assert spec["answered_count"] == 6
+    assert spec["completeness"] < 100
+    assert spec["status"] == "draft"
+    assert any(item["key"] == "answer_fields" and not item["passed"] for item in spec["checks"])
+
+
+def test_store_migrates_legacy_sqlite_without_losing_rows(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    connection = sqlite3.connect(db_path)
+    connection.executescript(
+        """
+        CREATE TABLE requirements (
+          id TEXT PRIMARY KEY, title TEXT NOT NULL, raw_text TEXT NOT NULL,
+          audience TEXT NOT NULL DEFAULT '', constraints TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'draft', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE questions (
+          id TEXT NOT NULL, requirement_id TEXT NOT NULL, prompt TEXT NOT NULL,
+          rationale TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+          answer TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL,
+          created_at TEXT NOT NULL, PRIMARY KEY(requirement_id, id)
+        );
+        CREATE TABLE specs (
+          id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL, version INTEGER NOT NULL,
+          spec_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(requirement_id, version)
+        );
+        INSERT INTO requirements VALUES('req_legacy','旧需求','这是迁移前的原始需求。','客服','','draft','2026-12-01','2026-12-01');
+        INSERT INTO questions VALUES('q1','req_legacy','旧问题','旧理由','answered','旧回答',1,'2026-12-01');
+        """
+    )
+    connection.commit()
+    connection.close()
+    store = Store(db_path)
+    store.init()
+    loaded = store.get_requirement("req_legacy")
+    assert loaded is not None
+    assert loaded.title == "旧需求"
+    assert loaded.questions[0].answer == "旧回答"
+    assert store.get_ai_config() is None
+
+
+def test_ai_config_is_encrypted_and_saving_does_not_call_model(tmp_path, store):
+    scripted = ScriptedModel([])
+    client = TestClient(create_app(store=store, secrets=SecretBox(tmp_path / "secret.key"), model=scripted))
+    _configure_ai(client)
+    assert scripted.calls == []
+    raw = store.get_ai_config(with_secret=True)
+    assert raw is not None
+    assert raw["key_ciphertext"] != "sk-test-1234"
+    assert raw["key_last4"] == "1234"
+    assert SecretBox(tmp_path / "secret.key").decrypt(raw["key_ciphertext"]) == "sk-test-1234"
+    assert store.get_ai_config()["key_ciphertext"] == ""
+
+
+def test_assistant_four_capabilities_tool_planning_and_save(tmp_path, store, service):
+    requirement = answered_requirement(
+        service,
+        service.create_requirement(
+            "客户退款申请工作台",
+            "客服创建客户退款申请，填写订单号、退款金额和原因。财务审核员可以批准或驳回，客服只能查看自己的申请。",
+            "客服,财务审核员",
+            "退款金额不能超过订单金额；审批需要审计记录。",
+        ),
+    )
+    questions = requirement.questions
+    draft = _model_draft(
+        requirement,
+        questions,
+        findings=[
+            {
+                "kind": "dependency",
+                "summary": "退款金额校验依赖订单金额",
+                "refs": ["requirement:1", "answer:q4"],
+                "needs_confirmation": False,
+            }
+        ],
+        explanation=[
+            {
+                "section": "entities",
+                "why": "订单号是退款申请的业务唯一键",
+                "refs": ["answer:q2"],
+                "confirmed": True,
+            }
+        ],
+    )
+    first = {
+        "judgment": {"findings": []},
+        "explanation": [],
+        "draft": {},
+        "tool_request": {"name": "read_answers", "arguments": {}},
+        "next_action": "读取已回答问题",
+        "needs_review": False,
+    }
+    scripted = ScriptedModel([json.dumps(first), json.dumps(draft)])
+    client = TestClient(create_app(store=store, secrets=SecretBox(tmp_path / "secret.key"), model=scripted))
+    _configure_ai(client)
+    preview = client.post(
+        f"/app/requirements/{requirement.id}/assistant",
+        data={"goal": "核对退款契约", "include_version": "1"},
+        follow_redirects=False,
+    )
+    assert preview.status_code == 303
+    task_id = preview.headers["location"].rsplit("/", 1)[-1]
+    page = client.get(f"/app/assistant/{task_id}")
+    assert page.status_code == 200
+    assert "确认发送范围" in page.text
+    confirmed = client.post(f"/app/assistant/{task_id}/confirm", follow_redirects=False)
+    assert confirmed.status_code == 303
+    task = store.get_task(task_id)
+    assert task["status"] == "succeeded"
+    assert task["calls_used"] == 2
+    assert task["trace"][0]["sent"] is True
+    assert "answer:q1" in scripted.calls[1][-1]["content"]
+    assert task["result"]["spec"]["generation_mode"] == "model"
+    assert task["result"]["spec"]["judgment"]["findings"][0]["kind"] == "dependency"
+    assert task["result"]["spec"]["explanation"][0]["refs"] == ["answer:q2"]
+    assert len(store.list_raw_responses(task_id)) == 2
+
+    before = len(service.specs(requirement.id))
+    saved = client.post(
+        f"/app/assistant/{task_id}/save",
+        data={"spec_json": json.dumps(task["result"]["spec"], ensure_ascii=False)},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    assert len(service.specs(requirement.id)) == before + 1
+    assert store.get_task(task_id)["status"] == "saved"
+
+
+def test_assistant_rejects_changed_config_and_records_failure(tmp_path, store, service):
+    requirement = answered_requirement(
+        service,
+        service.create_requirement(
+            "客户退款申请工作台",
+            "客服创建客户退款申请，填写订单号、退款金额和原因。财务审核员批准或驳回。",
+            "客服,财务审核员",
+            "审批需要审计记录。",
+        ),
+    )
+    first = {"draft": {}, "tool_request": {"name": "read_answers", "arguments": {}}, "next_action": "读取回答", "needs_review": False}
+    scripted = ScriptedModel([json.dumps(first), "not-json"])
+    client = TestClient(create_app(store=store, secrets=SecretBox(tmp_path / "secret.key"), model=scripted))
+    _configure_ai(client)
+    preview = client.post(
+        f"/app/requirements/{requirement.id}/assistant",
+        data={"goal": "检查", "include_version": "1"},
+        follow_redirects=False,
+    )
+    task_id = preview.headers["location"].rsplit("/", 1)[-1]
+    store.save_ai_config(
+        base_url="http://127.0.0.1:9/v1",
+        model="changed-model",
+        key_ciphertext=store.get_ai_config(with_secret=True)["key_ciphertext"],
+        key_last4="1234",
+        version=9,
+        now="2026-12-05T00:00:00+08:00",
+    )
+    conflict = client.post(f"/api/assistant/{task_id}/confirm")
+    assert conflict.status_code == 409
+
+    # A fresh preview uses the new snapshot, but the model returns invalid JSON.
+    preview2 = client.post(
+        f"/app/requirements/{requirement.id}/assistant",
+        data={"goal": "检查", "include_version": "1"},
+        follow_redirects=False,
+    )
+    task2 = preview2.headers["location"].rsplit("/", 1)[-1]
+    client.post(f"/app/assistant/{task2}/confirm", follow_redirects=False)
+    failed = store.get_task(task2)
+    assert failed["status"] in {"partial", "failed"}
+    assert "JSON" in failed["error"]
+
+
+def test_assistant_can_be_cancelled_before_send(tmp_path, store, service):
+    requirement = answered_requirement(
+        service,
+        service.create_requirement(
+            "退款申请",
+            "客服创建退款申请，填写订单号、退款金额和原因。",
+            "客服",
+            "审批需要审计记录。",
+        ),
+    )
+    scripted = ScriptedModel([])
+    client = TestClient(create_app(store=store, secrets=SecretBox(tmp_path / "secret.key"), model=scripted))
+    _configure_ai(client)
+    preview = client.post(
+        f"/app/requirements/{requirement.id}/assistant",
+        data={"goal": "稍后运行", "include_version": "1"},
+        follow_redirects=False,
+    )
+    task_id = preview.headers["location"].rsplit("/", 1)[-1]
+    client.post(f"/app/assistant/{task_id}/cancel", follow_redirects=False)
+    assert store.get_task(task_id)["status"] == "cancelled"
+    assert scripted.calls == []
+
+
+def test_profile_settings_and_default_export(client, service, sample):
+    service.save_profile("罗总", "产品负责人", "shiyi", "18384198104")
+    service.save_defaults("json")
+    exported = client.get(f"/app/requirements/{sample.id}/export")
+    assert exported.status_code == 200
+    assert exported.headers["content-type"].startswith("application/json")
+    payload = exported.json()
+    assert payload["author"]["name"] == "shiyi"
+    assert payload["author"]["display_name"] == "罗总"
+    for path in ("/app/profile", "/app/settings", "/app/settings/ai", "/app/assistant", "/help"):
+        assert client.get(path).status_code == 200
+
+
+def test_web_pages_show_empty_error_and_processing_states(client, sample):
+    empty = client.get("/app/assistant")
+    assert "还没有助手任务" in empty.text
+    missing = client.get("/app/requirements/req_missing")
+    assert missing.status_code == 404
+    assert "需求不存在" in missing.text
+    task_page = client.get("/app/assistant/ait_missing")
+    assert task_page.status_code == 404
+    assert "任务不存在" in task_page.text

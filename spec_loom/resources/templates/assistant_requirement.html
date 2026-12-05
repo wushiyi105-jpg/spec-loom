@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}AI 助手 · {{ requirement.title }}{% endblock %}
+{% block content %}
+<section class="page-head compact">
+  <div>
+    <p class="eyebrow">ASSISTANT</p>
+    <h1>{{ requirement.title }} · AI 助手</h1>
+    <p class="lede">先预览发送范围，再确认。模型负责判断、解释和起草，规则校验器负责核对回答是否真的落进契约。</p>
+  </div>
+  <a class="button ghost" href="/app/requirements/{{ requirement.id }}">返回工作台</a>
+</section>
+{% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="notice ok">{{ notice }}</div>{% endif %}
+<div class="assistant-grid">
+  <form class="settings-form" method="post" action="/app/requirements/{{ requirement.id }}/assistant">
+    <h2>本次目标</h2>
+    <label>希望助手重点解决什么？
+      <textarea name="goal" rows="4" maxlength="500" placeholder="例如：核对退款字段是否都进入 POST 契约，并解释四个验收场景。">{{ goal or "" }}</textarea>
+    </label>
+    <label class="check-row"><input type="checkbox" name="include_version" value="1" checked> 带上最新版本摘要（不上传整段历史）</label>
+    {% if config %}
+    <div class="scope-preview">
+      <span class="mini-label">发送范围</span>
+      <p>host <b>{{ config.base_url }}</b> · model <b>{{ config.model }}</b> · Key •••• {{ config.key_last4 }}</p>
+      <p>仅发送：原始需求、角色/约束、问题与回答、所选版本摘要、本次目标。确认后最多 3 次模型调用。</p>
+    </div>
+    <button class="button primary" type="submit">预览发送范围</button>
+    {% else %}
+    <div class="open-box"><strong>未配置模型</strong><p>当前仍可使用规则离线生成；要使用判断/解释/生成/工具规划，请先到 AI 设置填写 BYOK。</p></div>
+    <a class="button primary" href="/app/settings/ai">去配置模型</a>
+    {% endif %}
+  </form>
+  <section class="settings-form">
+    <h2>最近任务</h2>
+    {% if tasks %}
+    <div class="task-list">
+      {% for item in tasks %}
+      <a class="task-row" href="/app/assistant/{{ item.id }}">
+        <span class="status-pill {{ item.status }}">{{ status_labels.get(item.status, item.status) }}</span>
+        <span>{{ item.scope.goal or "生成规格草稿" }}</span>
+        <span class="mono">{{ item.created_at[:19] }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state small"><h2>还没有助手任务</h2><p>完成一次预览并确认后，任务会出现在这里。</p></div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
