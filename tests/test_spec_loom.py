@@ -578,3 +578,14 @@ def test_model_client_maps_auth_error_and_timeout():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_conflicting_answers_block_ready(sample, service):
+    requirement = answered_requirement(service, sample)
+    service.answer(requirement.id, "q2", "订单号可选；退款金额和原因必填；申请 id 由系统生成。")
+    service.answer(requirement.id, "q4", "订单号必须填写，缺失返回 422；无权限返回 403。")
+    current = service.get_requirement(requirement.id)
+    spec = compile_spec(current.to_dict(), [item.to_dict() for item in current.questions])
+    assert spec["status"] == "draft"
+    assert spec["completeness"] < 100
+    assert any(item.get("field") == "order_no" for item in spec["conflicts"])
