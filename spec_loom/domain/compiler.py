@@ -236,7 +236,7 @@ def _find_conflicts(contract: dict[str, Any], open_questions: list[dict[str, Any
                 "needs_confirmation": True,
             }
         )
-    for token, field in (("订单号", "order_no"), ("退款原因", "reason"), ("审核意见", "review_note")):
+    for token, field in (("订单号", "order_no"), ("退款原因", "reason")):
         if re.search(rf"{token}[^；;。]*(非必填|可选)", q2) and re.search(rf"{token}[^；;。]*(必须|必填)", q4):
             conflicts.append(
                 {
@@ -247,7 +247,20 @@ def _find_conflicts(contract: dict[str, Any], open_questions: list[dict[str, Any
                     "field": field,
                 }
             )
-    if "重复" in q3 and "200" in q3 and ("重复" in q4 and "409" in q4):
+    if re.search(r"审核意见[^；;。]*(非必填|可选)", q2) and re.search(r"审核意见[^；;。]*(必须|必填)", q4):
+        # 驳回时必填是条件约束，不等于全流程必填；只有 q4 无条件要求时才冲突。
+        if "驳回" not in q4:
+            conflicts.append(
+                {
+                    "kind": "conflict",
+                    "summary": "审核意见在 q2 标为可选，但在 q4 被要求必填",
+                    "refs": ["answer:q2", "answer:q4"],
+                    "needs_confirmation": True,
+                    "field": "review_note",
+                }
+            )
+    q3_clauses = [item for item in re.split(r"[；;。]", q3) if item.strip()]
+    if any("重复" in item and "200" in item for item in q3_clauses) and ("重复" in q4 and "409" in q4):
         conflicts.append(
             {
                 "kind": "conflict",

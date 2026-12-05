@@ -523,3 +523,13 @@ def test_web_pages_show_empty_error_and_processing_states(client, sample):
     task_page = client.get("/app/assistant/ait_missing")
     assert task_page.status_code == 404
     assert "任务不存在" in task_page.text
+
+
+def test_duplicate_409_does_not_conflict_with_empty_list_200(sample, service):
+    requirement = answered_requirement(service, sample)
+    service.answer(requirement.id, "q4", "金额超过订单金额返回 422；驳回未填审核意见返回 422；无权限返回 403；重复订单号返回 409。")
+    current = service.get_requirement(requirement.id)
+    spec = compile_spec(current.to_dict(), [item.to_dict() for item in current.questions])
+    assert spec["completeness"] == 100
+    assert spec["status"] == "ready"
+    assert spec["conflicts"] == []
