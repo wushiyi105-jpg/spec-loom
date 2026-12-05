@@ -38,6 +38,8 @@ Work only from the supplied requirement, answers, and confirmed version snapshot
 Return one JSON object:
 {
   "judgment": {
+    "summary": "explicit no-gap conclusion when findings is empty",
+    "refs": ["requirement:1"],
     "findings": [
       {"kind": "gap|conflict|dependency|risk", "summary": "short finding",
        "refs": ["requirement:1", "answer:q2"], "needs_confirmation": true}
@@ -50,9 +52,11 @@ Return one JSON object:
   "draft": {
     "actors": ["role"],
     "entities": [{"name": "name", "resource": "plural_resource",
-                  "fields": ["id", "field"], "required": ["field"], "unique": ["field"]}],
+                  "fields": ["id", "field"], "required": ["field"], "unique": ["field"],
+                  "field_sources": {"id": ["requirement:1"], "field": ["answer:q2"]}}],
     "interfaces": [{"method": "GET|POST|PATCH", "path": "/api/resource",
-                    "resource": "resource", "purpose": "text", "contract": "text", "example": {}}],
+                    "resource": "resource", "purpose": "text", "contract": "text", "example": {},
+                    "refs": ["answer:q2", "answer:q3"]}],
     "scenarios": [{"name": "happy_path", "title": "text", "given": "text",
                    "when": "text", "then": "text", "refs": ["answer:q2"]}],
     "overview": "short overview"
@@ -64,7 +68,9 @@ Return one JSON object:
   "needs_review": false
 }
 Rules:
-- Cite requirement:N (sentence number), answer:qN, or spec:vN for every finding.
+- Cite requirement:N (sentence number), answer:qN, or spec:vN for every finding, every explanation and every interface.
+- Every entity field needs field_sources; every interface needs refs. Do not omit or leave them empty.
+- If no gap is found, return judgment.summary plus judgment.refs and an explicit explanation; do not return an empty judgment.
 - Do not invent an answer. Mark unknown decisions needs_confirmation.
 - Keep global required fields and conditional requirements distinct.
 - The draft must carry answer-backed fields into entity required fields and POST contracts.

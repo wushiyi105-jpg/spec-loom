@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2 - 2026-12-05
+
+- Tail patch for the `b69ac6e` recheck. `update_running_task` and `finish_task` now require the
+  caller's lease to be strictly unexpired; the expiry boundary is `<= now` for recovery.
+- Normal task reads (`get_task`, `list_tasks`, `list_recent_tasks`) recover expired running tasks to
+  `partial`, so a restart followed by time passing is visible without a second restart.
+- Source validation now requires interface refs and a source for every entity field; a missing map,
+  missing field entry, empty ref, missing judgment, or missing explanation downgrades the result.
+- Contract application no longer invents missing sources for existing model/user fields; only fields
+  newly introduced by confirmed answers receive answer-backed sources.
+
 ## 0.2.1 - 2026-12-05
 
 - Bind each model request to the same re-read configuration generation and to content/revision

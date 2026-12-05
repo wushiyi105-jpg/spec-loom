@@ -4,7 +4,7 @@ Spec Loom turns a rough product requirement into a reviewable, executable specif
 original requirement, the open questions, and the generated specification side by side so every
 decision can be traced to a sentence or an answer.
 
-Version 0.2.1 keeps the deterministic compiler as the offline mode and final validator. When a user
+Version 0.2.2 keeps the deterministic compiler as the offline mode and final validator. When a user
 configures a BYOK model, the assistant adds judgment, explanation, draft generation, and bounded tool
 planning. Model generation is never saved automatically: the user reviews and confirms the immutable
 version. Configuration generations, content-bound confirmation, atomic execution/save gates, and

@@ -1,4 +1,4 @@
-"""Create deterministic browser evidence for Spec Loom 0.2.1."""
+"""Create deterministic browser evidence for Spec Loom 0.2.2."""
 
 from __future__ import annotations
 
@@ -53,7 +53,24 @@ class ModelHandler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length).decode("utf-8"))
         BODIES.append(body)
         content = RESPONSES.pop(0) if RESPONSES else json.dumps(
-            {"judgment": {"findings": []}, "explanation": [], "draft": {}, "tool_request": None}
+            {
+                "judgment": {
+                    "summary": "未发现需要确认的缺口",
+                    "refs": ["requirement:1"],
+                    "findings": [],
+                },
+                "explanation": [
+                    {
+                        "section": "overview",
+                        "why": "按已确认范围保持现有结论。",
+                        "refs": ["requirement:1"],
+                        "confirmed": True,
+                    }
+                ],
+                "draft": {},
+                "tool_request": None,
+            },
+            ensure_ascii=False,
         )
         payload = json.dumps({"choices": [{"message": {"content": content}}]}).encode("utf-8")
         self.send_response(200)
@@ -329,7 +346,7 @@ def main() -> None:
         raise RuntimeError("导出文件为空")
     summary = {
         "product": "spec-loom",
-        "version": "0.2.1",
+        "version": "0.2.2",
         "requirement_id": requirement.id,
         "spec_version": service.latest_spec(requirement.id).version if service.latest_spec(requirement.id) else 0,
         "base_url": base,
@@ -355,7 +372,7 @@ def main() -> None:
     (OUT / "case-record.md").write_text(
         "\n".join(
             [
-                "# Spec Loom 0.2.1 浏览器证据",
+                "# Spec Loom 0.2.2 浏览器证据",
                 "",
                 f"- 需求：{requirement.title}",
                 f"- 需求 ID：{requirement.id}",

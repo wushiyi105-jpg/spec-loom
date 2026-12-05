@@ -86,12 +86,31 @@ def validate_source_refs(
 ) -> list[str]:
     """Validate every model-visible reference against the confirmed scope."""
     problems: list[str] = []
-    judgment = spec.get("judgment") if isinstance(spec.get("judgment"), dict) else {}
-    findings = judgment.get("findings") if isinstance(judgment.get("findings"), list) else []
+    judgment = spec.get("judgment") if isinstance(spec.get("judgment"), dict) else None
+    if judgment is None:
+        _add(problems, "规格缺少可展示的判断")
+        findings = []
+    else:
+        findings = judgment.get("findings") if isinstance(judgment.get("findings"), list) else []
+        if not findings:
+            summary = str(judgment.get("summary", "")).strip()
+            if not summary:
+                _add(problems, "规格缺少可展示的判断")
+            else:
+                _check_refs(
+                    judgment.get("refs"),
+                    where="判断结论",
+                    index=index,
+                    sent=sent,
+                    required=True,
+                    problems=problems,
+                )
     for position, finding in enumerate(findings, start=1):
         if not isinstance(finding, dict):
             _add(problems, f"判断 #{position} 不是对象")
             continue
+        if not str(finding.get("summary", "")).strip():
+            _add(problems, f"判断 #{position} 缺少结论")
         _check_refs(
             finding.get("refs"),
             where=f"判断 #{position}",
@@ -101,10 +120,14 @@ def validate_source_refs(
             problems=problems,
         )
     explanation = spec.get("explanation") if isinstance(spec.get("explanation"), list) else []
+    if not explanation:
+        _add(problems, "规格缺少可展示的解释")
     for position, item in enumerate(explanation, start=1):
         if not isinstance(item, dict):
             _add(problems, f"解释 #{position} 不是对象")
             continue
+        if not str(item.get("why", "")).strip():
+            _add(problems, f"解释 #{position} 缺少说明")
         _check_refs(
             item.get("refs"),
             where=f"解释 #{position}",
@@ -116,7 +139,16 @@ def validate_source_refs(
     for entity in spec.get("entities", []) if isinstance(spec.get("entities"), list) else []:
         if not isinstance(entity, dict):
             continue
-        for field, refs in (entity.get("field_sources") or {}).items():
+        entity_name = str(entity.get("name") or "未命名实体")
+        field_sources = entity.get("field_sources")
+        if not isinstance(field_sources, dict):
+            _add(problems, f"实体 {entity_name} 缺少字段来源映射")
+            field_sources = {}
+        entity_fields = entity.get("fields") if isinstance(entity.get("fields"), list) else []
+        for field in entity_fields:
+            if field not in field_sources:
+                _add(problems, f"字段 {field} 缺少来源引用")
+        for field, refs in field_sources.items():
             _check_refs(
                 refs,
                 where=f"字段 {field}",
@@ -144,15 +176,16 @@ def validate_source_refs(
                 problems=problems,
             )
     for position, interface in enumerate(spec.get("interfaces", []) if isinstance(spec.get("interfaces"), list) else [], start=1):
-        if isinstance(interface, dict) and interface.get("refs") is not None:
-            _check_refs(
-                interface.get("refs"),
-                where=f"接口 #{position}",
-                index=index,
-                sent=sent,
-                required=False,
-                problems=problems,
-            )
+        if not isinstance(interface, dict):
+            continue
+        _check_refs(
+            interface.get("refs"),
+            where=f"接口 #{position}",
+            index=index,
+            sent=sent,
+            required=True,
+            problems=problems,
+        )
     for position, scenario in enumerate(spec.get("scenarios", []) if isinstance(spec.get("scenarios"), list) else [], start=1):
         if not isinstance(scenario, dict):
             _add(problems, f"场景 #{position} 不是对象")

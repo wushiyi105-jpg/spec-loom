@@ -261,9 +261,22 @@ def _model_draft(requirement, questions, *, findings=None, explanation=None, sou
         "interfaces": spec["interfaces"],
         "scenarios": spec["scenarios"],
     }
+    if explanation is None:
+        explanation = [
+            {
+                "section": "entities",
+                "why": "实体字段来自已确认的需求与回答。",
+                "refs": ["requirement:1"],
+                "confirmed": True,
+            }
+        ]
     return {
-        "judgment": {"findings": findings or []},
-        "explanation": explanation or [],
+        "judgment": {
+            "summary": "未发现需要确认的缺口",
+            "refs": ["requirement:1"],
+            "findings": findings or [],
+        },
+        "explanation": explanation,
         "draft": draft,
         "sources": sources or spec["sources"],
         "tool_request": None,
@@ -865,6 +878,122 @@ def test_stale_execution_cannot_write_terminal(store):
     assert store.get_task(task_id)["status"] == "partial"
 
 
+def _awaiting_task(store, task_id):
+    requirement = store.create_requirement(
+        "lease",
+        "客服创建退款申请，填写订单号和金额。",
+        "客服",
+        "",
+        [],
+    )
+    store.create_task(
+        {
+            "id": task_id,
+            "requirement_id": requirement.id,
+            "status": "awaiting_confirmation",
+            "mode": "model",
+            "config_version": 1,
+            "config_fingerprint": "",
+            "input_fingerprint": "sha256:x",
+            "requirement_revision": 1,
+            "scope_json": "{}",
+            "result_json": None,
+            "trace_json": "[]",
+            "calls_used": 0,
+            "budget_calls": 3,
+            "cancel_requested": 0,
+            "execution_token": "",
+            "lease_expires_at": "",
+            "saved_spec_id": "",
+            "saved_spec_version": 0,
+            "error": "",
+            "created_at": "2026-12-05T00:00:00+00:00",
+            "updated_at": "2026-12-05T00:00:00+00:00",
+        }
+    )
+    return task_id
+
+
+def test_expired_lease_blocks_correct_token_trace_and_finish(store):
+    task_id = _awaiting_task(store, "ait_lease_boundary")
+    assert store.claim_task(
+        task_id,
+        "token-a",
+        "2099-01-01T00:00:00+00:00",
+        "2099-01-01T00:00:01+00:00",
+        requirement_revision=1,
+        input_fingerprint="sha256:x",
+    )
+    assert not store.update_running_task(
+        task_id,
+        "token-a",
+        "2099-01-01T00:00:01+00:00",
+        trace_json="[]",
+        lease_expires_at="2099-01-01T00:00:02+00:00",
+    )
+    assert not store.finish_task(
+        task_id,
+        "token-a",
+        "succeeded",
+        result_json=None,
+        trace_json="[]",
+        error="",
+        now="2099-01-01T00:00:01+00:00",
+    )
+    assert not store.finish_task(
+        task_id,
+        "token-a",
+        "succeeded",
+        result_json=None,
+        trace_json="[]",
+        error="",
+        now="2099-01-01T00:00:02+00:00",
+    )
+
+
+def test_live_executor_can_extend_then_finish(store):
+    task_id = _awaiting_task(store, "ait_lease_live")
+    assert store.claim_task(
+        task_id,
+        "token-a",
+        "2099-01-01T00:00:00+00:00",
+        "2099-01-01T00:00:01+00:00",
+        requirement_revision=1,
+        input_fingerprint="sha256:x",
+    )
+    assert store.update_running_task(
+        task_id,
+        "token-a",
+        "2099-01-01T00:00:00+00:00",
+        trace_json="[]",
+        lease_expires_at="2099-01-01T00:00:10+00:00",
+    )
+    assert store.finish_task(
+        task_id,
+        "token-a",
+        "succeeded",
+        result_json=None,
+        trace_json="[]",
+        error="",
+        now="2099-01-01T00:00:09+00:00",
+    )
+
+
+def test_regular_query_recovers_expired_running_task(store):
+    task_id = _awaiting_task(store, "ait_lease_query")
+    assert store.claim_task(
+        task_id,
+        "token-a",
+        "2020-01-01T00:00:00+00:00",
+        "2020-01-01T00:00:01+00:00",
+        requirement_revision=1,
+        input_fingerprint="sha256:x",
+    )
+    loaded = store.get_task(task_id)
+    assert loaded["status"] == "partial"
+    assert "中断" in loaded["error"]
+
+
 def test_config_generation_survives_delete(tmp_path, store):
     box = SecretBox(tmp_path / "secret.key")
     store.save_ai_config(
@@ -941,3 +1070,78 @@ def test_invalid_model_source_refs_block_ready(tmp_path, store, service):
     assert task["status"] == "partial"
     assert task["result"]["spec"]["status"] == "draft"
     assert any("来源不存在" in item or "越界" in item for item in task["result"]["problems"])
+
+
+def _drop_interface_refs(draft):
+    draft["draft"]["interfaces"][0].pop("refs")
+
+
+def _empty_interface_refs(draft):
+    draft["draft"]["interfaces"][0]["refs"] = []
+
+
+def _drop_field_sources(draft):
+    draft["draft"]["entities"][0].pop("field_sources")
+
+
+def _drop_one_field_source(draft):
+    first = next(iter(draft["draft"]["entities"][0]["field_sources"]))
+    draft["draft"]["entities"][0]["field_sources"].pop(first)
+
+
+def _empty_one_field_source(draft):
+    first = next(iter(draft["draft"]["entities"][0]["field_sources"]))
+    draft["draft"]["entities"][0]["field_sources"][first] = []
+
+
+def _drop_judgment(draft):
+    draft.pop("judgment")
+
+
+def _empty_explanation(draft):
+    draft["explanation"] = []
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (_drop_interface_refs, "接口 #1 缺少来源引用"),
+        (_empty_interface_refs, "接口 #1 缺少来源引用"),
+        (_drop_field_sources, "缺少字段来源映射"),
+        (_drop_one_field_source, "缺少来源引用"),
+        (_empty_one_field_source, "含空来源引用"),
+        (_drop_judgment, "缺少可展示的判断"),
+        (_empty_explanation, "缺少可展示的解释"),
+    ],
+)
+def test_missing_source_nodes_cannot_be_ready(tmp_path, store, service, mutate, expected):
+    requirement = _requirement_for_model(service)
+    payload = _model_draft(requirement, requirement.questions)
+    mutate(payload)
+    assistant = _direct_assistant(store, tmp_path / "secret.key", ScriptedModel([json.dumps(payload)]))
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task = assistant.confirm(assistant.preview(requirement.id, "核对", True)["id"])
+    assert task["status"] == "partial"
+    assert task["result"]["spec"]["status"] == "draft"
+    assert any(expected in item for item in task["result"]["problems"])
+
+
+def test_save_missing_field_sources_downgrades_to_draft(tmp_path, store, service):
+    requirement = _requirement_for_model(service)
+    draft = _model_draft(requirement, requirement.questions)
+    assistant = _direct_assistant(
+        store,
+        tmp_path / "secret.key",
+        ScriptedModel([json.dumps(draft)]),
+    )
+    _configure_store_ai(store, tmp_path / "secret.key")
+    task = assistant.confirm(assistant.preview(requirement.id, "核对", True)["id"])
+    assert task["status"] == "succeeded"
+
+    edited = json.loads(json.dumps(task["result"]["spec"], ensure_ascii=False))
+    edited["entities"][0].pop("field_sources")
+    saved = assistant.save_version(task["id"], json.dumps(edited, ensure_ascii=False))
+    assert saved["result"]["saved_spec"]["status"] == "draft"
+    stored = store.get_spec(requirement.id, saved["result"]["saved_spec"]["version"])
+    assert stored.spec["status"] == "draft"
+    assert any("缺少字段来源映射" in item for item in stored.spec["validation_problems"])

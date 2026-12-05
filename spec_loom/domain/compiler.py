@@ -319,7 +319,9 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                 "required": [field for field in fields if field not in {"id", "created_at", "status"}],
             }
         )
-    entity_models = apply_contract_to_entities(entity_models, contract, raw_text)
+    entity_models = apply_contract_to_entities(
+        entity_models, contract, raw_text, seed_sources=True
+    )
 
     interfaces: list[dict[str, Any]] = []
     seen_resources: set[str] = set()
@@ -357,6 +359,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                     "purpose": f"分页列出{entity['name']}，支持状态和关键词过滤。",
                     "contract": "query: status?, q?, cursor?；200 {items, next_cursor}；403 无权限",
                     "example": {"method": "GET", "path": f"/api/{resource}?status=pending"},
+                    "refs": ["requirement:1", "answer:q2", "answer:q3"],
                 },
                 {
                     "method": "POST",
@@ -365,6 +368,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                     "purpose": f"创建{entity['name']}，校验必填字段并返回唯一 id。",
                     "contract": f"body 必填: {required_text}{condition_suffix}；201 {{id, status}}；422 {{field, message}}{('；' + unique_text) if unique_text else ''}",
                     "example": {"method": "POST", "path": f"/api/{resource}", "body": example},
+                    "refs": ["requirement:1", "answer:q2", "answer:q3"],
                 },
                 {
                     "method": "GET",
@@ -373,6 +377,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                     "purpose": f"读取单个{entity['name']}及其当前状态。",
                     "contract": "200 记录对象；404 不存在；403 无权限",
                     "example": {"method": "GET", "path": f"/api/{resource}/obj_001"},
+                    "refs": ["requirement:1", "answer:q2", "answer:q3"],
                 },
                 {
                     "method": "PATCH",
@@ -385,6 +390,7 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
                         "path": f"/api/{resource}/obj_001",
                         "body": {"status": "approved"},
                     },
+                    "refs": ["requirement:1", "answer:q2", "answer:q3"],
                 },
             ]
         )

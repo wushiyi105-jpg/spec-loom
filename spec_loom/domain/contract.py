@@ -196,12 +196,27 @@ def _merge_conditions(existing: Any, incoming: list[dict[str, Any]]) -> list[dic
 
 
 def apply_contract_to_entities(
-    entities: list[dict[str, Any]], contract: dict[str, Any], raw_text: str
+    entities: list[dict[str, Any]],
+    contract: dict[str, Any],
+    raw_text: str,
+    *,
+    seed_sources: bool = False,
 ) -> list[dict[str, Any]]:
-    """Apply answer-backed fields to the primary entity, keeping conditions."""
+    """Apply answer-backed fields to the primary entity, keeping conditions.
+
+    Rule compilation seeds a complete field-to-source map. Model output and
+    browser edits only gain sources for fields newly introduced by confirmed
+    answers; an omitted mapping on an existing field stays missing and fails
+    validation instead of being silently repaired.
+    """
     if not entities:
         return entities
+    if seed_sources:
+        for entity in entities:
+            fields = entity.get("fields") if isinstance(entity.get("fields"), list) else []
+            entity["field_sources"] = {field: ["requirement:1"] for field in fields}
     primary = entities[0]
+    original_fields = set(primary.get("fields", []))
     existing = list(primary.get("fields", []))
     for field in contract.get("fields", []):
         if field not in existing:
@@ -234,15 +249,28 @@ def apply_contract_to_entities(
     primary["conditional_unique"] = _merge_conditions(
         primary.get("conditional_unique"), contract.get("conditional_unique", [])
     )
-    primary["field_sources"] = {
-        field: ["answer:q2"] if field in contract.get("fields", []) else ["requirement:1"]
-        for field in existing
-    }
-    if "review_note" in existing:
-        primary["field_sources"]["review_note"] = ["answer:q4"]
+    if seed_sources:
+        field_sources = {
+            field: ["answer:q2"] if field in contract.get("fields", []) else ["requirement:1"]
+            for field in existing
+        }
+        if "review_note" in existing:
+            field_sources["review_note"] = ["answer:q4"]
+    else:
+        field_sources = (
+            dict(primary.get("field_sources"))
+            if isinstance(primary.get("field_sources"), dict)
+            else {}
+        )
+        for field in existing:
+            if field in original_fields or field not in answer_fields:
+                continue
+            field_sources[field] = ["answer:q2"]
     for item in primary["conditional_required"]:
-        if item.get("field") in existing:
-            primary["field_sources"].setdefault(item["field"], item.get("refs", ["answer:q4"]))
+        field = item.get("field")
+        if field in existing and (seed_sources or field not in original_fields):
+            field_sources.setdefault(field, item.get("refs", ["answer:q4"]))
+    primary["field_sources"] = field_sources
     primary["answer_contract"] = {
         "required": list(primary["required"]),
         "conditional_required": primary["conditional_required"],

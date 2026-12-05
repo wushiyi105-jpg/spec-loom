@@ -470,6 +470,7 @@ class Store:
         return self.get_task(fields["id"]) or {}
 
     def get_task(self, task_id: str) -> dict[str, Any] | None:
+        self.recover_stale_tasks(now_iso())
         with self._connection() as connection:
             row = connection.execute(
                 text("SELECT * FROM assistant_tasks WHERE id=:id"), {"id": task_id}
@@ -477,6 +478,7 @@ class Store:
         return self._task(row)
 
     def list_tasks(self, requirement_id: str, limit: int = 8) -> list[dict[str, Any]]:
+        self.recover_stale_tasks(now_iso())
         with self._connection() as connection:
             rows = connection.execute(
                 text(
@@ -488,6 +490,7 @@ class Store:
         return [self._task(row) or {} for row in rows]
 
     def list_recent_tasks(self, limit: int = 30) -> list[dict[str, Any]]:
+        self.recover_stale_tasks(now_iso())
         with self._connection() as connection:
             rows = connection.execute(
                 text("SELECT * FROM assistant_tasks ORDER BY created_at DESC LIMIT :limit"),
@@ -538,7 +541,8 @@ class Store:
             result = connection.execute(
                 text(
                     f"UPDATE assistant_tasks SET {assignments}, updated_at=:now "
-                    "WHERE id=:id AND status='running' AND cancel_requested=0 AND execution_token=:token"
+                    "WHERE id=:id AND status='running' AND cancel_requested=0 "
+                    "AND execution_token=:token AND lease_expires_at > :now"
                 ),
                 {**fields, "id": task_id, "token": token, "now": now},
             )
@@ -574,7 +578,8 @@ class Store:
                 text(
                     "UPDATE assistant_tasks SET status=:status, result_json=:result_json, trace_json=:trace_json, "
                     "error=:error, lease_expires_at='', updated_at=:now "
-                    "WHERE id=:id AND status='running' AND cancel_requested=0 AND execution_token=:token"
+                    "WHERE id=:id AND status='running' AND cancel_requested=0 "
+                    "AND execution_token=:token AND lease_expires_at > :now"
                 ),
                 {
                     "id": task_id,
@@ -606,7 +611,7 @@ class Store:
                 text(
                     "UPDATE assistant_tasks SET status='partial', lease_expires_at='', "
                     "error='上次执行已中断，输入保留；请重新预览确认后运行。', updated_at=:now "
-                    "WHERE status='running' AND lease_expires_at <> '' AND lease_expires_at < :now"
+                    "WHERE status='running' AND lease_expires_at <> '' AND lease_expires_at <= :now"
                 ),
                 {"now": now},
             )

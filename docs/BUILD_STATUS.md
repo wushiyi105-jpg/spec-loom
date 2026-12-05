@@ -1,10 +1,21 @@
 # Build Status
 
-- Version: `0.2.1`
-- Stage: SL-R1—R6 review candidate
+- Version: `0.2.2`
+- Stage: SL-R2a/SL-R4a tail patch
 - Author: shiyi / 18384198104
 - Branch: `codex/initial-build`
-- Base: `bd5cbed39a134883a00266c6b392577f14366d87`
+- Base: `b69ac6e04ac956ca693b76d6eabc3af60e8cbc11`
+
+## Implemented in 0.2.2
+
+- **SL-R2a lease expiry:** task trace updates and terminal writes require a strictly unexpired lease;
+  recovery uses `<= now`; normal task reads sweep expired running tasks to `partial`.
+- **SL-R4a source coverage:** interfaces require refs; every entity field requires a non-empty source;
+  interface/field/judgment/explanation omissions cannot reach ready.
+- **No fabricated repair:** model/user fields that already exist but lack sources stay missing; only
+  fields newly added by confirmed answers receive answer-backed sources.
+- **0.2.1 capabilities retained:** configuration/content fingerprints, atomic claim/cancel/save,
+  conditional contracts, source send tracking, redirect refusal, standards, and storage ports.
 
 ## Implemented in 0.2.1
 

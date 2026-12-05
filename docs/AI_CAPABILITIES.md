@@ -1,6 +1,6 @@
 # Spec Loom AI capabilities
 
-Version 0.2.1. The product remains a single-user, local requirements workbench. The deterministic
+Version 0.2.2. The product remains a single-user, local requirements workbench. The deterministic
 compiler is the offline mode and the final contract validator; it is not presented as a model result.
 
 ## Model connection (BYOK)
