@@ -146,6 +146,26 @@ def infer_fields(entity: str, raw_text: str) -> list[str]:
     return list(dict.fromkeys(fields))
 
 
+def example_value(field: str) -> Any:
+    if field in {"amount"}:
+        return 100
+    if field in {"currency"}:
+        return "CNY"
+    if field in {"email"}:
+        return "customer@example.com"
+    if field in {"status"}:
+        return "pending"
+    if field in {"reviewer"}:
+        return "reviewer_01"
+    if field in {"review_note"}:
+        return "金额与订单一致"
+    if field in {"attachments"}:
+        return ["receipt.pdf"]
+    if field in {"due_at"}:
+        return "2026-12-31T18:00:00+08:00"
+    return f"{field}_value"
+
+
 def question_defs(raw_text: str, audience: str, constraints: str) -> list[tuple[str, str, str]]:
     text = " ".join([raw_text, audience, constraints])
     defs = [
@@ -204,36 +224,62 @@ def compile_spec(requirement: dict[str, Any], questions: list[dict[str, Any]]) -
 
     actors = extract_actors(raw_text, audience)
     entities = extract_entities(title, raw_text)
-    entity_models = [{"name": name, "resource": resource_name(name), "fields": infer_fields(name, raw_text)} for name in entities]
+    entity_models: list[dict[str, Any]] = []
+    for name in entities:
+        fields = infer_fields(name, raw_text)
+        entity_models.append(
+            {
+                "name": name,
+                "resource": resource_name(name),
+                "fields": fields,
+                "required": [field for field in fields if field not in {"id", "created_at", "status"}],
+            }
+        )
 
-    interfaces: list[dict[str, str]] = []
+    interfaces: list[dict[str, Any]] = []
     seen_resources: set[str] = set()
     for entity in entity_models:
         resource = entity["resource"]
         if resource in seen_resources:
             continue
         seen_resources.add(resource)
+        fields = entity["fields"]
+        required = entity["required"]
+        example = {field: example_value(field) for field in fields if field not in {"id", "created_at"}}
+        required_text = ", ".join(required) if required else "无额外必填字段"
         interfaces.extend(
             [
                 {
                     "method": "GET",
                     "path": f"/api/{resource}",
                     "purpose": f"分页列出{entity['name']}，支持状态和关键词过滤。",
+                    "contract": "query: status?, q?, cursor?；200 {items, next_cursor}；403 无权限",
+                    "example": {"method": "GET", "path": f"/api/{resource}?status=pending"},
                 },
                 {
                     "method": "POST",
                     "path": f"/api/{resource}",
                     "purpose": f"创建{entity['name']}，校验必填字段并返回唯一 id。",
+                    "contract": f"body 必填: {required_text}；201 {{id, status}}；422 {{field, message}}；409 业务键重复",
+                    "example": {"method": "POST", "path": f"/api/{resource}", "body": example},
                 },
                 {
                     "method": "GET",
                     "path": f"/api/{resource}/{{id}}",
                     "purpose": f"读取单个{entity['name']}及其当前状态。",
+                    "contract": "200 记录对象；404 不存在；403 无权限",
+                    "example": {"method": "GET", "path": f"/api/{resource}/obj_001"},
                 },
                 {
                     "method": "PATCH",
                     "path": f"/api/{resource}/{{id}}",
                     "purpose": f"更新{entity['name']}的可变字段，拒绝非法状态迁移。",
+                    "contract": "body: 可变字段；200 更新后对象；422 非法值；409 状态冲突",
+                    "example": {
+                        "method": "PATCH",
+                        "path": f"/api/{resource}/obj_001",
+                        "body": {"status": "approved"},
+                    },
                 },
             ]
         )
@@ -440,12 +486,16 @@ def format_markdown(requirement: dict[str, Any], spec: dict[str, Any]) -> str:
         "",
     ]
     lines.extend(f"- {actor}" for actor in spec.get("actors", []))
-    lines.extend(["", "## 实体", "", "| 实体 | 资源 | 字段 |", "| --- | --- | --- |"])
+    lines.extend(["", "## 实体", "", "| 实体 | 资源 | 必填 | 字段 |", "| --- | --- | --- | --- |"])
     for entity in spec.get("entities", []):
-        lines.append(f"| {entity['name']} | `{entity['resource']}` | {', '.join(entity['fields'])} |")
-    lines.extend(["", "## 接口", "", "| 方法 | 路径 | 用途 |", "| --- | --- | --- |"])
+        lines.append(
+            f"| {entity['name']} | `{entity['resource']}` | {', '.join(entity.get('required', []))} | {', '.join(entity['fields'])} |"
+        )
+    lines.extend(["", "## 接口", "", "| 方法 | 路径 | 用途 | 契约 |", "| --- | --- | --- | --- |"])
     for interface in spec.get("interfaces", []):
-        lines.append(f"| {interface['method']} | `{interface['path']}` | {interface['purpose']} |")
+        lines.append(
+            f"| {interface['method']} | `{interface['path']}` | {interface['purpose']} | {interface.get('contract', '')} |"
+        )
     lines.extend(["", "## 验收场景", ""])
     for index, scenario in enumerate(spec.get("scenarios", []), start=1):
         lines.extend(

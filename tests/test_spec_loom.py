@@ -67,6 +67,8 @@ def test_compile_ready_spec_has_entities_interfaces_scenarios(sample, service):
     assert spec["completeness"] == 100
     assert any(entity["resource"] == "refunds" for entity in spec["entities"])
     assert any(item["method"] == "POST" for item in spec["interfaces"])
+    assert any("body 必填" in item["contract"] for item in spec["interfaces"])
+    assert all(entity["required"] for entity in spec["entities"])
     assert {item["name"] for item in spec["scenarios"]} == {
         "happy_path",
         "missing_required",
@@ -119,6 +121,7 @@ def test_service_versions_compare_and_exports(service, sample):
     assert "重复订单号" in decision_change["after"]
     markdown = service.export_markdown(sample.id)
     assert "# 客户退款申请工作台" in markdown
+    assert "| 方法 | 路径 | 用途 | 契约 |" in markdown
     exported = service.export_json(sample.id)
     assert exported["spec_version"] == 2
     assert exported["requirement"]["id"] == sample.id
@@ -185,3 +188,45 @@ def test_web_form_validation_and_404(client):
     assert "至少需要 10 个字" in bad.text
     assert client.get("/app/requirements/req_missing").status_code == 404
     assert client.get("/api/requirements/req_missing/spec").status_code == 404
+
+
+def test_store_persists_across_instances(tmp_path, service, sample):
+    answered_requirement(service, sample)
+    service.generate(sample.id)
+    reopened = Store(tmp_path / "spec_loom.db")
+    reopened.init()
+    reloaded = reopened.get_requirement(sample.id)
+    assert reloaded is not None
+    assert reloaded.title == sample.title
+    assert len(reloaded.questions) == 6
+    assert reloaded.latest_spec is not None
+
+
+def test_old_version_stays_unchanged_after_new_generation(service, sample):
+    answered_requirement(service, sample)
+    first = service.generate(sample.id)
+    first_overview = first.spec["overview"]
+    service.answer(sample.id, "q4", "金额缺失返回 422；重复订单号返回 409；无权限返回 403。")
+    second = service.generate(sample.id)
+    old = service.store.get_spec(sample.id, first.version)
+    assert old is not None
+    assert old.spec["overview"] == first_overview
+    assert second.version == first.version + 1
+
+
+def test_export_without_generated_spec_uses_preview(service):
+    requirement = service.create_requirement("导出预览", "运营需要查看退款申请列表，并支持按状态筛选。")
+    markdown = service.export_markdown(requirement.id)
+    assert "`draft`" in markdown
+    assert "## 接口" in markdown
+    assert "## 待回答问题" in markdown
+
+
+def test_api_unknown_question_and_invalid_payload(client, sample):
+    invalid = client.post("/api/requirements", json={"title": "短", "raw_text": "太短"})
+    assert invalid.status_code == 422
+    missing = client.post(
+        f"/api/requirements/{sample.id}/answers",
+        json={"question_id": "q999", "answer": "不存在的回答"},
+    )
+    assert missing.status_code == 404

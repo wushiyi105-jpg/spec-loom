@@ -237,6 +237,7 @@ input:focus, textarea:focus { outline: 2px solid rgba(15,107,82,.25); border-col
 .endpoint:last-child { border-bottom: 0; }
 .endpoint code { font-size: 10px; color: var(--blue); overflow-wrap: anywhere; }
 .endpoint-purpose { color: var(--muted); }
+.endpoint-contract { grid-column: 2 / 4; color: #6f7b73; font-size: 9px; line-height: 1.45; }
 .method { text-align: center; border-radius: 3px; padding: 1px 4px; font: 700 9px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .method.get { background: var(--blue-soft); color: var(--blue); }
 .method.post { background: var(--green-soft); color: var(--green); }
@@ -321,6 +322,7 @@ input:focus, textarea:focus { outline: 2px solid rgba(15,107,82,.25); border-col
   .entity-grid { grid-template-columns: 1fr; }
   .endpoint { grid-template-columns: 44px 1fr; }
   .endpoint-purpose { grid-column: 2; }
+  .endpoint-contract { grid-column: 2; }
   .form-card { padding: 18px; }
   .panel { padding: 14px; }
   .answer-form { display: grid; }
