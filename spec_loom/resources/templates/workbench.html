@@ -8,17 +8,18 @@
     <div class="head-meta">
       <span class="status-pill {{ requirement.status }}">{{ "可执行" if requirement.status == "ready" else "草稿" }}</span>
       <span>{{ answered }} / {{ total }} 个问题已答</span>
-      <span>{% if latest %}规格 v{{ latest.version }}{% else %}规格预览，尚未生成{% endif %}</span>
+      <span>{% if latest and latest.spec.generation_mode == "model" %}规格 v{{ latest.version }}{% else %}规则预览，尚无正式规格{% endif %}</span>
       <span class="mono">{{ requirement.id }}</span>
     </div>
   </div>
   <div class="workbench-actions">
-    <form method="post" action="/app/requirements/{{ requirement.id }}/generate">
-      <button class="button primary" type="submit">规则生成新版本</button>
-    </form>
-    <a class="button ghost" href="/app/requirements/{{ requirement.id }}/assistant">AI 助手</a>
+    <a class="button primary" href="/app/requirements/{{ requirement.id }}/assistant">AI 生成正式规格</a>
     <a class="button ghost" href="/app/requirements/{{ requirement.id }}/compare">版本对照</a>
+    {% if latest and latest.spec.generation_mode == "model" %}
     <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export">按默认格式导出</a>
+    {% else %}
+    <span class="button ghost disabled" title="规则预览不能导出；请先由模型生成并确认保存">正式导出待模型</span>
+    {% endif %}
   </div>
 </section>
 
@@ -26,7 +27,7 @@
   <div class="progress-label"><span>内容完整度</span><strong>{{ spec.completeness }}%</strong></div>
   <div class="progress-track"><span style="width: {{ spec.completeness }}%"></span></div>
   <p>
-    当前模式：<b>{{ "模型生成" if spec.generation_mode == "model" else "规则离线" }}</b>。
+    当前模式：<b>{{ "模型生成（正式）" if spec.generation_mode == "model" else "规则预览（不保存、不可导出）" }}</b>。
     {% if spec.open_questions %}还有 {{ spec.open_questions|length }} 个问题未回答。{% endif %}
     {% if spec.conflicts %}还有 {{ spec.conflicts|length }} 项未解决冲突/缺口。{% endif %}
     完整度按内容校验计算，答题数量本身不会把规格推到 100%。
@@ -66,7 +67,7 @@
       <span class="panel-kicker">02 · QUESTIONS</span>
       <h2>问题清单</h2>
     </div>
-    <p class="panel-help">先回答会改变接口或验收结果的问题。回答后点“生成新版本”，规格会带上决策记录。</p>
+    <p class="panel-help">先回答会改变接口或验收结果的问题。规则编译只提供预览；回答后到 AI 助手页由模型生成、核对并确认保存正式版本。</p>
     <div class="question-list">
       {% for q in requirement.questions %}
       <article class="question-card {{ q.status }}">
@@ -94,8 +95,15 @@
         <span class="panel-kicker">03 · SPEC</span>
         <h2>可执行规格</h2>
       </div>
-      <span class="spec-version">{% if latest %}v{{ latest.version }}{% else %}预览{% endif %}</span>
+      <span class="spec-version">{% if latest and latest.spec.generation_mode == "model" %}v{{ latest.version }}{% else %}规则预览{% endif %}</span>
     </div>
+
+    {% if not latest or latest.spec.generation_mode != "model" %}
+    <div class="open-box">
+      <strong>这只是规则预览</strong>
+      <p>规则编译不会写入正式版本，也不能导出。请进入 <a href="/app/requirements/{{ requirement.id }}/assistant">AI 助手</a>，由模型生成并经你确认后保存。</p>
+    </div>
+    {% endif %}
 
     <div class="spec-overview">
       <span class="mini-label">概述</span>

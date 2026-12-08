@@ -1,7 +1,8 @@
 # Spec Loom AI capabilities
 
-Version 0.2.2. The product remains a single-user, local requirements workbench. The deterministic
-compiler is the offline mode and the final contract validator; it is not presented as a model result.
+Version 0.2.3. The product remains a single-user, local requirements workbench. The deterministic
+compiler is a preview and the final contract validator, not an offline way to create or export a formal
+specification. A formal version is written only from a model task after an explicit user save.
 
 ## Model connection (BYOK)
 
@@ -68,11 +69,13 @@ compiler is the offline mode and the final contract validator; it is not present
   requirement sentence, answer, or selected version and must have actually been sent. Invalid,
   unauthorized, or unsent refs keep the result `draft` / `partial`.
 
-## Offline mode
+## Rule preview
 
-Without a model key, the workbench still creates requirements, answers questions, compiles a
-deterministic spec, compares versions, and exports Markdown/JSON. Every such result is labelled
-`rules` / `offline`; it is never labelled as model judgment or model generation.
+Without a model key, the workbench creates requirements and answers questions, but the compiler output
+is only a labelled `rules` preview. It is not saved as a spec version, the save form returns `409`,
+and Markdown/JSON export returns `409`. The user must configure a model, preview/confirm an assistant
+task, review the generated draft, and explicitly save it. Every formal version carries
+`generation_mode=model` plus the destination host/model and configuration generation.
 
 ## Explicit limits
 

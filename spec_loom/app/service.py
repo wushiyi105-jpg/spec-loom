@@ -102,7 +102,19 @@ class SpecService:
         assert updated is not None
         return updated
 
+    def preview_rules(self, requirement_id: str) -> dict[str, Any]:
+        requirement = self.store.get_requirement(requirement_id)
+        if requirement is None:
+            raise KeyError(requirement_id)
+        return compile_spec(requirement.to_dict(), [item.to_dict() for item in requirement.questions])
+
     def generate(self, requirement_id: str) -> SpecVersion:
+        """Internal rule-compiler fixture used by tests and legacy repair tools.
+
+        The web and API entry points never call this to create a formal version.
+        Formal versions are written only by AssistantService.save_version after a
+        model task and an explicit user save confirmation.
+        """
         requirement = self.store.get_requirement(requirement_id)
         if requirement is None:
             raise KeyError(requirement_id)
@@ -135,11 +147,13 @@ class SpecService:
         if requirement is None:
             raise KeyError(requirement_id)
         latest = self.store.get_spec(requirement_id)
+        if latest is None or latest.spec.get("generation_mode") != "model":
+            raise ValidationError("尚未生成正式规格：规则编译只提供预览，请先在 AI 助手页由模型生成并确认保存")
         settings = self.settings()
         return {
             "requirement": requirement.to_dict(),
-            "spec": latest.spec if latest else None,
-            "spec_version": latest.version if latest else 0,
+            "spec": latest.spec,
+            "spec_version": latest.version,
             "author": {
                 "name": settings["author_name"],
                 "contact": settings["author_contact"],
@@ -155,7 +169,9 @@ class SpecService:
         if requirement is None:
             raise KeyError(requirement_id)
         latest = self.store.get_spec(requirement_id)
-        spec = latest.spec if latest else compile_spec(requirement.to_dict(), [q.to_dict() for q in requirement.questions])
+        if latest is None or latest.spec.get("generation_mode") != "model":
+            raise ValidationError("尚未生成正式规格：规则编译只提供预览，请先在 AI 助手页由模型生成并确认保存")
+        spec = latest.spec
         body = format_markdown(requirement.to_dict(), spec)
         settings = self.settings()
         body += (
@@ -187,9 +203,6 @@ class SpecService:
         }
         for question_id, answer in answers.items():
             self.answer(requirement.id, question_id, answer)
-        self.generate(requirement.id)
-        self.answer(requirement.id, "q4", "金额缺失或超过订单金额返回 422；驳回未填审核意见返回 422；无权限返回 403；重复订单号返回 409。")
-        self.generate(requirement.id)
         return self.store.get_requirement(requirement.id)  # type: ignore[return-value]
 
 

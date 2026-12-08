@@ -9,7 +9,8 @@ uv run spec-loom sample
 uv run spec-loom serve --port 8770
 ```
 
-Open <http://127.0.0.1:8770>. The sample has two rules versions so comparison has content.
+Open <http://127.0.0.1:8770>. The sample creates a requirement with six answers and a labelled rules
+preview; configure a BYOK model to generate and save the formal version.
 
 ## Deliverables
 
@@ -44,8 +45,8 @@ The external report `reviews/spec-loom-20261205/DOUBAO_FIX_REPORT.md` records:
 ## Sample flow
 
 1. `/app` shows the requirement queue.
-2. Open the sample to see original text, six answered questions, two rules versions, content checks, and
-   judgment/explanation when present.
+2. Open the sample to see original text, six answered questions, a rules preview, and the
+   non-saveable/non-exportable boundary; configure a model to create formal versions.
 3. `/app/requirements/{id}/assistant` previews the exact host/model/fields before sending.
 4. Confirm runs at most three model calls; tools may read requirement, answers, version, or validate the
    current contract.

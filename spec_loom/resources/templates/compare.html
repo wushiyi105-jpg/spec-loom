@@ -30,13 +30,17 @@
 </div>
 
 <div class="compare-actions">
+  {% if comparison.current.spec.generation_mode == "model" %}
   <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export.md">导出当前 Markdown</a>
   <a class="button ghost" href="/app/requirements/{{ requirement.id }}/export.json">导出当前 JSON</a>
+  {% else %}
+  <span class="button ghost disabled">正式导出待模型</span>
+  {% endif %}
 </div>
 {% else %}
 <div class="empty-state">
   <h2>还没有可对照的版本</h2>
-  <p>先在工作台生成一版规格，回答更多问题后再生成第二版。</p>
+  <p>先由模型生成并经你确认保存正式规格；规则输出只作为不保存的预览。</p>
   <a class="button primary" href="/app/requirements/{{ requirement.id }}">回到工作台</a>
 </div>
 {% endif %}

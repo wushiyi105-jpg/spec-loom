@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.3 - 2026-12-09
+
+- Formal spec creation is model-only: the rules compiler remains a preview/validator, while the web
+  form and JSON API that used to save rule versions now return `409`.
+- Markdown and JSON export require a saved `generation_mode=model` version; no rule preview or legacy
+  rule version is exported as a formal result.
+- The workbench labels previews as non-saveable, hides formal export until a model version exists, and
+  routes the primary action to the AI assistant.
+- Added a synthetic two-plan test proving distinct model drafts save distinct formal overviews and
+  both export; browser evidence verifies the rule-save `409` before the model flow.
+
 ## 0.2.2 - 2026-12-05
 
 - Tail patch for the `b69ac6e` recheck. `update_running_task` and `finish_task` now require the

@@ -97,6 +97,8 @@ h1, h2, h3 { line-height: 1.18; margin: 0; letter-spacing: -0.02em; }
 .button:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(20, 32, 29, 0.12); }
 .button.primary { background: var(--green); border-color: var(--green); color: #fff; }
 .button.ghost { background: transparent; color: var(--ink); }
+.button.disabled { opacity: 0.55; cursor: not-allowed; border-style: dashed; }
+.button.disabled:hover { transform: none; box-shadow: none; }
 .button.small { padding: 7px 12px; font-size: 12px; }
 .text-link { color: var(--green); font-weight: 700; font-size: 13px; }
 .hero-metrics { display: flex; gap: 30px; margin-top: 34px; }

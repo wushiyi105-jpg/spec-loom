@@ -131,12 +131,8 @@ def test_service_versions_compare_and_exports(service, sample):
     assert "q4" in decision_change["before"]
     assert "q4" in decision_change["after"]
     assert "重复订单号" in decision_change["after"]
-    markdown = service.export_markdown(sample.id)
-    assert "# 客户退款申请工作台" in markdown
-    assert "| 方法 | 路径 | 用途 | 契约 |" in markdown
-    exported = service.export_json(sample.id)
-    assert exported["spec_version"] == 2
-    assert exported["requirement"]["id"] == sample.id
+    with pytest.raises(ValidationError, match="尚未生成正式规格"):
+        service.export_markdown(sample.id)
     assert answered.id == sample.id
 
 
@@ -181,26 +177,29 @@ def test_web_landing_and_api_flow(client):
         assert response.status_code == 200
 
     generated = client.post(f"/api/requirements/{requirement_id}/spec")
-    assert generated.status_code == 201
-    spec = generated.json()["spec"]
-    assert spec["status"] == "ready"
+    assert generated.status_code == 409
+    assert "规则编译只提供预览" in generated.json()["detail"]
+    rule_form = client.post(f"/app/requirements/{requirement_id}/generate")
+    assert rule_form.status_code == 409
+    assert "规则生成不保存正式版本" in rule_form.text
+    assert client.get(f"/api/requirements/{requirement_id}/spec").status_code == 404
 
     page = client.get(f"/app/requirements/{requirement_id}")
     assert page.status_code == 200
     assert "可执行规格" in page.text
-    assert "验收场景" in page.text
+    assert "这只是规则预览" in page.text
+    assert "规则生成新版本" not in page.text
 
     compare = client.get(f"/app/requirements/{requirement_id}/compare")
     assert compare.status_code == 200
     assert "版本对照" in compare.text
 
     markdown = client.get(f"/app/requirements/{requirement_id}/export.md")
-    assert markdown.status_code == 200
-    assert "## 接口" in markdown.text
+    assert markdown.status_code == 409
+    assert "规则编译只提供预览" in markdown.json()["detail"]
 
     exported = client.get(f"/api/requirements/{requirement_id}/export.json")
-    assert exported.status_code == 200
-    assert exported.json()["spec_version"] == 1
+    assert exported.status_code == 409
 
 
 def test_web_form_validation_and_404(client):
@@ -235,12 +234,12 @@ def test_old_version_stays_unchanged_after_new_generation(service, sample):
     assert second.version == first.version + 1
 
 
-def test_export_without_generated_spec_uses_preview(service):
+def test_export_without_model_spec_is_blocked(service):
     requirement = service.create_requirement("导出预览", "运营需要查看退款申请列表，并支持按状态筛选。")
-    markdown = service.export_markdown(requirement.id)
-    assert "`draft`" in markdown
-    assert "## 接口" in markdown
-    assert "## 待回答问题" in markdown
+    with pytest.raises(ValidationError, match="尚未生成正式规格"):
+        service.export_markdown(requirement.id)
+    with pytest.raises(ValidationError, match="尚未生成正式规格"):
+        service.export_json(requirement.id)
 
 
 def test_api_unknown_question_and_invalid_payload(client, sample):
@@ -519,15 +518,12 @@ def test_assistant_can_be_cancelled_before_send(tmp_path, store, service):
     assert scripted.calls == []
 
 
-def test_profile_settings_and_default_export(client, service, sample):
+def test_profile_settings_and_default_export_gate(client, service, sample):
     service.save_profile("罗总", "产品负责人", "shiyi", "18384198104")
     service.save_defaults("json")
     exported = client.get(f"/app/requirements/{sample.id}/export")
-    assert exported.status_code == 200
-    assert exported.headers["content-type"].startswith("application/json")
-    payload = exported.json()
-    assert payload["author"]["name"] == "shiyi"
-    assert payload["author"]["display_name"] == "罗总"
+    assert exported.status_code == 409
+    assert "规则编译只提供预览" in exported.json()["detail"]
     for path in ("/app/profile", "/app/settings", "/app/settings/ai", "/app/assistant", "/help"):
         assert client.get(path).status_code == 200
 
@@ -631,6 +627,31 @@ def _requirement_for_model(service):
             "退款金额不能超过订单金额；审批需要审计记录。",
         ),
     )
+
+
+def test_model_saved_specs_are_distinct_and_only_they_export(tmp_path, store, service):
+    _configure_store_ai(store, tmp_path / "secret.key")
+    overviews = ["模型方案 A：先校验订单金额，再写审计。", "模型方案 B：先创建申请，再异步写审计。"]
+    exported = []
+    for overview in overviews:
+        requirement = _requirement_for_model(service)
+        plan = _model_draft(requirement, requirement.questions)
+        plan["draft"]["overview"] = overview
+        assistant = _direct_assistant(
+            store,
+            tmp_path / "secret.key",
+            ScriptedModel([json.dumps(plan, ensure_ascii=False)]),
+        )
+        task = assistant.confirm(assistant.preview(requirement.id, "生成正式规格", True)["id"])
+        assert task["status"] == "succeeded"
+        saved = assistant.save_version(task["id"], json.dumps(task["result"]["spec"], ensure_ascii=False))
+        assert saved["result"]["saved_spec"]["version"] == 1
+        markdown = service.export_markdown(requirement.id)
+        assert overview in markdown
+        payload = service.export_json(requirement.id)
+        assert payload["spec"]["generation_mode"] == "model"
+        exported.append(payload["spec"]["overview"])
+    assert exported == overviews
 
 
 def test_conditional_contract_keeps_reject_note_conditional(service, sample):

@@ -1,6 +1,6 @@
 # Product Brief
 
-Version 0.2.2 · 2026-12-05
+Version 0.2.3 · 2026-12-09
 
 ## Problem
 
@@ -17,9 +17,9 @@ Spec Loom keeps three things in one place:
 3. a versioned specification with actors, entities, HTTP contracts, Given/When/Then scenarios, judgment,
    explanation, content checks, and trace references.
 
-The deterministic compiler is the offline mode and final validator. An optional BYOK model adds
-judgment, explanation, draft generation, and bounded tool planning. A model draft is never saved
-automatically; the user confirms an immutable version.
+The deterministic compiler is a preview and final validator. A BYOK model is required for the core
+task: it produces judgment, explanation, draft generation, and bounded tool planning. The user confirms
+and saves the immutable version; the rules preview cannot be saved or exported as a formal result.
 
 ## Primary user
 
@@ -30,7 +30,7 @@ something a developer and a tester can both review.
 
 1. Paste the requirement and optional audience/constraints.
 2. Answer the six baseline questions. Q2 fields and Q3/Q4 status codes must reach the contract.
-3. Generate a rules draft, or preview/confirm a model assistant task.
+3. Preview the rules draft, then configure a model and preview/confirm a model assistant task.
 4. Read judgment, explanation, content checks, conflicts, and source references.
 5. Edit the draft and confirm-save a new version.
 6. Compare versions and export Markdown or JSON with the configured author and default format.
@@ -43,7 +43,7 @@ something a developer and a tester can both review.
 
 ## Acceptance boundary
 
-A user can create a requirement, answer questions, see answer-backed fields and error scenarios in the
-contract, generate rules and optional model drafts, inspect sources/tools/status, save a new version,
-compare versions, and export both formats without an external key. With BYOK, the exact send scope is
-previewed before any model request, and configuration drift invalidates the confirmation.
+A user can create a requirement, answer questions, see a labelled rules preview, configure a model,
+preview the exact send scope, run a model task, inspect sources/tools/status, save a new version, compare
+versions, and export both formats. Without a configured model, formal save and export return `409`;
+the product never presents a rules result as a model success.

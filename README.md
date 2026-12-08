@@ -4,11 +4,12 @@ Spec Loom turns a rough product requirement into a reviewable, executable specif
 original requirement, the open questions, and the generated specification side by side so every
 decision can be traced to a sentence or an answer.
 
-Version 0.2.2 keeps the deterministic compiler as the offline mode and final validator. When a user
-configures a BYOK model, the assistant adds judgment, explanation, draft generation, and bounded tool
-planning. Model generation is never saved automatically: the user reviews and confirms the immutable
-version. Configuration generations, content-bound confirmation, atomic execution/save gates, and
-source resolution are enforced in code; see [the product standard](docs/PRODUCT_STANDARD.md).
+Version 0.2.3 makes the BYOK model the only way to create a formal specification. The deterministic
+compiler still renders an explicitly labelled `rules` preview and remains the final validator, but it
+can no longer save a formal version or export. A model task must produce the draft, the user reviews
+and confirms it, and only then is an immutable version written. Configuration generations, content-bound
+confirmation, atomic execution/save gates, and source resolution are enforced in code; see
+[the product standard](docs/PRODUCT_STANDARD.md).
 
 ## What it produces
 
@@ -17,7 +18,8 @@ source resolution are enforced in code; see [the product standard](docs/PRODUCT_
 - Answer-to-contract compilation: q2 fields become entity required fields and POST body contracts;
   q3/q4 status codes become acceptance scenarios. Answering every question alone cannot make 100%.
 - A versioned specification with overview, actors, entities, request/response contracts, Given/When/Then
-  scenarios, judgment, explanation, content checks, and source references.
+  scenarios, judgment, explanation, content checks, and source references. Formal versions require a
+  confirmed model task; the rules compiler shows a non-saveable preview.
 - A comparison between versions and Markdown/JSON exports with author metadata.
 - AI assistant tasks with preview/confirm, four model capabilities, tool traces, budget, cancel, error
   and partial states. See [AI capabilities](docs/AI_CAPABILITIES.md).
@@ -54,7 +56,7 @@ set `SPEC_LOOM_DATA_DIR` to use another directory.
 | `POST` | `/api/requirements` | Create a requirement and questions |
 | `GET` | `/api/requirements/{id}` | Read requirement, questions, latest spec |
 | `POST` | `/api/requirements/{id}/answers` | Answer one question |
-| `POST` | `/api/requirements/{id}/spec` | Compile and save a rules spec version |
+| `POST` | `/api/requirements/{id}/spec` | Rejected with `409`; rules compile is preview-only |
 | `GET` | `/api/requirements/{id}/spec` | Read the latest spec |
 | `POST` | `/api/requirements/{id}/assistant/preview` | Create a task awaiting confirmation |
 | `POST` | `/api/assistant/{task_id}/confirm` | Confirm and run the model task |
@@ -77,7 +79,7 @@ uv run python scripts/ui_evidence.py
 ```
 
 The browser evidence script runs a real Chromium session against a local synthetic OpenAI-compatible
-HTTP endpoint. CI uses no real provider key.
+HTTP endpoint. CI uses no real provider key and asserts the rules-save form returns `409`.
 
 ## Boundaries
 

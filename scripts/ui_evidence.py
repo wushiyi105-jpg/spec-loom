@@ -1,4 +1,4 @@
-"""Create deterministic browser evidence for Spec Loom 0.2.2."""
+"""Create deterministic browser evidence for Spec Loom 0.2.3."""
 
 from __future__ import annotations
 
@@ -282,9 +282,11 @@ def main() -> None:
             card.locator("textarea[name=answer]").fill(answer)
             card.locator("button[type=submit]").click()
             page.wait_for_load_state("networkidle")
-        page.click("button:has-text('规则生成新版本')")
-        page.wait_for_load_state("networkidle")
         page.reload(wait_until="networkidle")
+
+        rule_block = httpx.post(f"{base}/app/requirements/{requirement_id}/generate", follow_redirects=False)
+        if rule_block.status_code != 409 or "规则生成不保存正式版本" not in rule_block.text:
+            raise RuntimeError(f"规则保存未被拦截: {rule_block.status_code}")
 
         requirement = service.get_requirement(requirement_id)
         if requirement is None:
@@ -346,7 +348,7 @@ def main() -> None:
         raise RuntimeError("导出文件为空")
     summary = {
         "product": "spec-loom",
-        "version": "0.2.2",
+        "version": "0.2.3",
         "requirement_id": requirement.id,
         "spec_version": service.latest_spec(requirement.id).version if service.latest_spec(requirement.id) else 0,
         "base_url": base,
@@ -354,13 +356,14 @@ def main() -> None:
         "redirect_target_hits": probe["target_requests"],
         "redirect_probe": probe,
         "api_key_visible": api_key_visible,
+        "rule_form_status": rule_block.status_code,
         "flow": [
             "浏览器新建需求并生成问题",
             "逐题保存六个回答",
-            "规则生成可执行规格",
+            "规则保存表单被 409 拦截，页面只展示规则预览",
             "AI 预览发送范围并确认",
             "合成 OpenAI-compatible 适配器请求工具回读后再生成",
-            "编辑概述并保存不可变新版本",
+            "编辑概述并保存不可变正式版本",
             "刷新后对照版本",
             "浏览器下载 Markdown 与 JSON",
         ],
@@ -372,7 +375,7 @@ def main() -> None:
     (OUT / "case-record.md").write_text(
         "\n".join(
             [
-                "# Spec Loom 0.2.2 浏览器证据",
+                "# Spec Loom 0.2.3 浏览器证据",
                 "",
                 f"- 需求：{requirement.title}",
                 f"- 需求 ID：{requirement.id}",
@@ -381,7 +384,7 @@ def main() -> None:
                 f"- 导出：{downloads[0]['name']} {downloads[0]['bytes']}B / {downloads[1]['name']} {downloads[1]['bytes']}B",
                 f"- 视口：{', '.join(str(item['width']) for item in records)}",
                 "",
-                "覆盖：浏览器新建需求、逐题回答、规则生成、AI 发送范围确认、工具规划后的结果、编辑并保存、刷新、版本对照、浏览器下载 Markdown/JSON、设置/个人/帮助、404、390 移动端。",
+                "覆盖：浏览器新建需求、逐题回答、规则保存 409 与规则预览、AI 发送范围确认、工具规划后的结果、编辑并保存正式版本、刷新、版本对照、浏览器下载 Markdown/JSON、设置/个人/帮助、404、390 移动端。",
                 "",
                 "截图与下载由真实 Chromium 访问运行中的 FastAPI 应用生成；Key 只显示掩码，未进入截图。",
             ]

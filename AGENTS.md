@@ -6,10 +6,11 @@ model integration, persistence, or the assistant lifecycle.
 ## Product boundary
 
 - Keep the original three-column workbench: raw requirement / question list / executable spec.
-- The deterministic compiler is the offline mode and the final contract validator. It is not a
-  substitute for model judgment, explanation, generation, or planning.
-- Do not turn the product back into a rules-only form. A missing model key may fall back to labelled
-  `rules` output, but the model path and its confirmation/validation gates must remain.
+- The deterministic compiler is a preview and the final contract validator. It is not a substitute
+  for model judgment, explanation, generation, or planning, and it cannot save or export a formal
+  specification.
+- Do not turn the product back into a rules-only form. A missing model key may show a labelled
+  `rules` preview, while formal save and export return `409` until a confirmed model version exists.
 - Existing pages, versions, exports, SQLAlchemy 2 + Alembic, and legacy SQLite migration stay intact.
 
 ## Required reading

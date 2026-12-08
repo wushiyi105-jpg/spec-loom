@@ -20,8 +20,9 @@ Each model-assisted task must demonstrate all four capabilities on the same requ
 3. **Generation** — an editable spec draft with entities, required fields, interfaces, and scenarios.
 4. **Planning** — a bounded registered-tool request, an observation, and a subsequent revised decision.
 
-Field extraction is an auxiliary capability. A rules-only result may be offered as labelled offline
-mode, but it does not satisfy the model baseline.
+Field extraction is an auxiliary capability. The rules compiler may render a clearly labelled preview
+for inspection, but it cannot save a formal version or export it; the model-assisted, user-confirmed
+save path is the only formal core path.
 
 ## Data, confirmation, and reliability
 

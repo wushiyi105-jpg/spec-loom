@@ -219,12 +219,17 @@ def create_app(
         return RedirectResponse(f"/app/requirements/{requirement_id}#questions", status_code=303)
 
     @app.post("/app/requirements/{requirement_id}/generate")
-    def generate_spec(requirement_id: str):
-        try:
-            service.generate(requirement_id)
-        except KeyError:
-            raise HTTPException(status_code=404, detail="需求不存在") from None
-        return RedirectResponse(f"/app/requirements/{requirement_id}", status_code=303)
+    def generate_spec(request: Request, requirement_id: str):
+        requirement = service.get_requirement(requirement_id)
+        if requirement is None:
+            return html_error(request, "需求不存在", "这条需求可能已被删除。", 404)
+        return html_error(
+            request,
+            "规则生成不保存正式版本",
+            "规则编译只提供带“规则离线”标记的预览。请到 AI 助手页，由模型生成并经你确认后保存为正式版本。",
+            409,
+            f"/app/requirements/{requirement_id}/assistant",
+        )
 
     @app.get("/app/requirements/{requirement_id}/compare", response_class=HTMLResponse)
     def compare(request: Request, requirement_id: str):
@@ -463,6 +468,8 @@ def create_app(
             body = service.export_markdown(requirement_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="需求不存在") from None
+        except ValidationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
         return PlainTextResponse(
             body,
             media_type="text/markdown; charset=utf-8",
@@ -475,6 +482,8 @@ def create_app(
             payload = service.export_json(requirement_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="需求不存在") from None
+        except ValidationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
         return JSONResponse(payload, headers={"Content-Disposition": f'attachment; filename="{requirement_id}.json"'})
 
     @app.get("/app/requirements/{requirement_id}/export")
@@ -517,11 +526,13 @@ def create_app(
 
     @app.post("/api/requirements/{requirement_id}/spec", status_code=201)
     def api_generate(requirement_id: str) -> dict[str, Any]:
-        try:
-            spec = service.generate(requirement_id)
-        except KeyError:
-            raise HTTPException(status_code=404, detail="需求不存在") from None
-        return spec.to_dict()
+        requirement = service.get_requirement(requirement_id)
+        if requirement is None:
+            raise HTTPException(status_code=404, detail="需求不存在")
+        raise HTTPException(
+            status_code=409,
+            detail="规则编译只提供预览，不创建正式版本；请通过 AI 助手预览、确认模型任务并保存",
+        )
 
     @app.get("/api/requirements/{requirement_id}/spec")
     def api_spec(requirement_id: str) -> dict[str, Any]:
@@ -574,5 +585,7 @@ def create_app(
             return service.export_json(requirement_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="需求不存在") from None
+        except ValidationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
 
     return app

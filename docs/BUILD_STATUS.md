@@ -1,10 +1,19 @@
 # Build Status
 
-- Version: `0.2.2`
-- Stage: SL-R2a/SL-R4a tail patch
+- Version: `0.2.3`
+- Stage: core model participation
 - Author: shiyi / 18384198104
 - Branch: `codex/initial-build`
-- Base: `b69ac6e04ac956ca693b76d6eabc3af60e8cbc11`
+- Base: `6d0732417d2da3a99f797ac51658cd72b5c9a61f`
+
+## Implemented in 0.2.3
+
+- **Formal path is model-only:** the rules compiler remains a preview and validator but cannot save a
+  version or export; those entry points return `409` with a direct route to the AI assistant.
+- **Two valid model drafts stay distinct:** separate synthetic model plans produce different saved
+  overviews, and both export as `generation_mode=model`.
+- **No silent rule success:** the workbench labels every pre-model view as a non-saveable rules preview;
+  formal export links appear only after a model version is saved.
 
 ## Implemented in 0.2.2
 
@@ -14,8 +23,6 @@
   interface/field/judgment/explanation omissions cannot reach ready.
 - **No fabricated repair:** model/user fields that already exist but lack sources stay missing; only
   fields newly added by confirmed answers receive answer-backed sources.
-- **0.2.1 capabilities retained:** configuration/content fingerprints, atomic claim/cancel/save,
-  conditional contracts, source send tracking, redirect refusal, standards, and storage ports.
 
 ## Implemented in 0.2.1
 

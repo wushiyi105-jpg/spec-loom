@@ -41,7 +41,7 @@ def init(data_dir: str | None = typer.Option(None, help="Directory for the SQLit
 
 @app.command()
 def sample(data_dir: str | None = typer.Option(None, help="Directory for the SQLite database.")) -> None:
-    """Create a sample requirement with two specification versions."""
+    """Create a sample requirement with six answers and a rules preview."""
     service = SpecService(build_store(data_dir))
     requirement = service.sample()
     typer.echo(f"sample {requirement.id} {requirement.title} v{requirement.spec_version}")
